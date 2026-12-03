@@ -13,6 +13,7 @@ import {
   buildWorkflowTimeline,
   defaultWorkflowListTab,
   defaultWorkflowRunId,
+  filterWorkflowBoard,
   groupWorkflowRuns,
   listedWorkflowRuns,
   readWorkflowQuestion,
@@ -129,6 +130,51 @@ describe("workflowBoardColumns", () => {
       "r3",
       "r2",
     ]);
+  });
+});
+
+describe("filterWorkflowBoard", () => {
+  const groups = groupWorkflowRuns(
+    [],
+    [
+      run("login", { title: "Ship the login page", workflow: "ship" }),
+      run("report", { title: "Weekly report", workflow: "report" }),
+      run("parent", { title: "Release", workflow: "release", status: "waiting" }),
+      run("child", { workflow: "ship", parentRunId: "parent", parentStep: "ship" }),
+      run("issue", {
+        title: "Fix it",
+        workflow: "fix",
+        subject: {
+          kind: "url",
+          key: "u",
+          address: { url: "https://example.com" },
+          title: "Wrong Minutes",
+          url: "https://example.com",
+        },
+      }),
+    ],
+    [],
+  );
+  const columns = workflowBoardColumns(groups);
+  const ids = (filter: Parameters<typeof filterWorkflowBoard>[1]) =>
+    filterWorkflowBoard(columns, filter)
+      .running.map((node) => node.run.runId)
+      .toSorted();
+
+  it("keeps everything with no filter", () => {
+    expect(ids({ workflow: null, query: " " })).toEqual(
+      ["issue", "login", "parent", "report"].toSorted(),
+    );
+  });
+
+  it("keeps a workflow's runs and the runs that invoked it", () => {
+    expect(ids({ workflow: "ship", query: "" })).toEqual(["login", "parent"]);
+  });
+
+  it("finds runs by title, workflow or subject, case aside", () => {
+    expect(ids({ workflow: null, query: "LOGIN" })).toEqual(["login"]);
+    expect(ids({ workflow: null, query: "report" })).toEqual(["report"]);
+    expect(ids({ workflow: null, query: "wrong min" })).toEqual(["issue"]);
   });
 });
 

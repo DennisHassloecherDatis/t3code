@@ -66,7 +66,17 @@ it("shows runs as a board and starts a new run from a form built from its payloa
           triggers: [],
         },
       ],
-      runs: [run],
+      runs: [
+        run,
+        {
+          ...run,
+          runId: "run-2",
+          workflow: "report",
+          title: "Weekly report",
+          status: "completed",
+          endedAt: "2026-11-01T00:02:00.000Z",
+        },
+      ],
       questions: [],
     }),
   );
@@ -86,9 +96,15 @@ it("shows runs as a board and starts a new run from a form built from its payloa
   await expect.element(page.getByText("Ship the login page")).toBeVisible();
   const running = screen.getByRole("region", { name: "Running" });
   await expect.element(running.getByText("Ship the login page")).toBeVisible();
-  await expect
-    .element(screen.getByRole("region", { name: "Done" }).getByText("Nothing has finished yet."))
-    .toBeVisible();
+  const done = screen.getByRole("region", { name: "Done" });
+  await expect.element(done.getByText("Weekly report")).toBeVisible();
+
+  // Searching narrows every column; what no longer matches says so.
+  await userEvent.fill(screen.getByRole("searchbox", { name: "Search runs" }), "LOGIN");
+  await expect.element(done.getByText("No runs match.")).toBeVisible();
+  await expect.element(running.getByText("Ship the login page")).toBeVisible();
+  await userEvent.clear(screen.getByRole("searchbox", { name: "Search runs" }));
+  await expect.element(done.getByText("Weekly report")).toBeVisible();
 
   await userEvent.click(screen.getByRole("button", { name: "New run", exact: true }));
   await expect.element(page.getByText("Implement, review and open a pull request.")).toBeVisible();

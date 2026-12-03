@@ -311,6 +311,29 @@ export function workflowBoardColumns(
   };
 }
 
+/**
+ * The board narrowed to one workflow and to runs whose title, workflow or subject holds `query`,
+ * case aside. A run that invoked the workflow counts, as the list counts it.
+ */
+export function filterWorkflowBoard(
+  columns: Readonly<Record<WorkflowBoardColumn, ReadonlyArray<WorkflowRunNode>>>,
+  filter: { readonly workflow: string | null; readonly query: string },
+): Readonly<Record<WorkflowBoardColumn, ReadonlyArray<WorkflowRunNode>>> {
+  const query = filter.query.trim().toLocaleLowerCase();
+  const keeps = (node: WorkflowRunNode) =>
+    (filter.workflow === null || workflowRunInvolves(node, filter.workflow)) &&
+    (query === "" ||
+      [node.run.title, node.run.workflow, node.run.subject?.title ?? ""].some((text) =>
+        text.toLocaleLowerCase().includes(query),
+      ));
+  return {
+    queued: columns.queued.filter(keeps),
+    running: columns.running.filter(keeps),
+    "needs-you": columns["needs-you"].filter(keeps),
+    done: columns.done.filter(keeps),
+  };
+}
+
 /** Whether a run is of this workflow or invoked one, so a workflow that only runs inside others is found. */
 export function workflowRunInvolves(node: WorkflowRunNode, workflow: string): boolean {
   return (
