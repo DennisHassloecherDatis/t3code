@@ -40,6 +40,72 @@ export default workflow(
 - Filenames may use letters, digits, `-`, `_`, and `.`. Dot-files and subfolders are ignored (put shared helpers in a subfolder; edits to them reload the workflows that import them).
 - **Versioning**: Keep older workflow versions defined while they have unfinished runs; bump `version` to deploy new steps alongside active runs.
 
+## Factory: pipelines in YAML, agents in Markdown
+
+A factory describes workflows as files instead of code. Click **Add starter factory** under **Definitions** to get two agents and two pipelines, or write them yourself:
+
+```
+~/.t3/workflows/
+  factory.ts              # export default T3.factory();
+  factory/
+    agents/implementer.md
+    pipelines/ship.yaml
+```
+
+`T3.factory(folder = "factory")` loads the folder next to the file that calls it. Each pipeline becomes a workflow with its own runs, board cards and **New run** form. A change to any agent or pipeline, or a file added, is picked up without a restart; a file that does not fit says which file and step, and the last good version keeps running.
+
+**Agent** (`agents/<name>.md`): a YAML header for how it runs, and below it what the agent is told before every task.
+
+```md
+---
+provider: claudeAgent # with model; leave both out for the project's default
+model: claude-opus-5-5
+options: { effort: high }
+runtime_mode: full-access # approval-required, auto-accept-edits, auto, full-access
+interaction_mode: default # or plan
+timeout: 2 hours
+---
+
+You are a careful software engineer…
+```
+
+**Pipeline** (`pipelines/<name>.yaml`):
+
+```yaml
+name: ship
+description: Implement, review, then decide.
+title: "Ship: {{inputs.task}}"
+concurrency: 2 # optional
+project: "{{inputs.project}}" # the default: a project id or folder
+inputs:
+  task: string # required text
+  project: string
+  base: { type: string, default: main }
+steps:
+  - id: implement
+    agent: implementer
+    workspace: worktree # or { worktree: <base> }; default: the project's checkout
+    prompt: "{{inputs.task}}"
+  - id: review
+    agent: reviewer
+    workspace: { after: implement } # a worktree from implement's branch
+    prompt: "Review {{steps.implement.branch}}"
+    returns: { verdict: [approve, changes], summary: string }
+  - id: decide
+    gate:
+      title: "{{steps.review.output.verdict}}: {{steps.review.output.summary}}"
+      choices: [Open pull request, Stop]
+      proceed: [Open pull request] # default: the first choice; any other ends the run
+      require_reason: [Stop]
+  - id: publish
+    continue: implement # the same thread, agent and branch
+    prompt: Push the branch and open a pull request. Reply with its URL.
+```
+
+- Each worktree step works on a branch of its own, `factory/<run>-<step>`, and is told to commit to it so later steps build on it.
+- Templates refer to `inputs.<name>`, `steps.<id>.output` (or one of its `returns` fields), `steps.<id>.branch`, a gate's `steps.<id>.choice` and `.reason`, and `run.id`. Each one is checked when the pipeline loads.
+- Quote text with a comma inside `{ … }`: `description: "The project, by id"`.
+
 ## CLI commands
 
 ```sh

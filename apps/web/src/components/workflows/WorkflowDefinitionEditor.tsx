@@ -26,6 +26,7 @@ import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { type DiskChange, diskChange, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
+import { FACTORY_ENTRY, WorkflowFactoryCard } from "./WorkflowFactoryCard";
 import { WorkflowsEmpty } from "./WorkflowRunsView";
 
 type DefinitionEditor = Editor<"file", undefined, undefined>;
@@ -579,6 +580,15 @@ export default function WorkflowDefinitionEditor({
                 </li>
               ))}
             </ul>
+          )}
+          {single ? null : (
+            <WorkflowFactoryCard
+              environmentId={environmentId}
+              directory={directory}
+              present={files.some((candidate) => candidate.name === FACTORY_ENTRY)}
+              canChange={canChange}
+              onAdded={query.refresh}
+            />
           )}
         </div>
       </div>

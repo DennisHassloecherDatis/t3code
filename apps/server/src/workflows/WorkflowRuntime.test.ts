@@ -1013,3 +1013,175 @@ it.effect(
       }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect(
+  "a factory's pipeline runs as a workflow: worktrees per step, agents as written, a gate to pass",
+  () =>
+    Effect.gen(function* () {
+      const launched: Array<Parameters<WorkflowAgents["Service"]["start"]>[0]> = [];
+      const { fileSystem, at, runtime } = yield* setup(undefined, undefined, {
+        start: (input) =>
+          Effect.sync(() => {
+            launched.push(input);
+            return { threadId: `thread-${launched.length}`, turnId: input.key };
+          }),
+        result: (turn) =>
+          Effect.succeed(
+            turn.turnId.includes("/review/")
+              ? {
+                  ending: "completed" as const,
+                  detail: "",
+                  reply: "",
+                  output: { verdict: "approve", summary: "Small and tested." },
+                }
+              : { ending: "completed" as const, detail: "", reply: "Built it." },
+          ),
+        interrupt: () => Effect.succeed("stopped" as const),
+      });
+      yield* fileSystem.makeDirectory(at("factory/agents"), { recursive: true });
+      yield* fileSystem.makeDirectory(at("factory/pipelines"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        at("factory/agents/implementer.md"),
+        "---\nprovider: claudeAgent\nmodel: claude-opus-5-5\nruntime_mode: full-access\n---\nYou implement features.\n",
+      );
+      yield* fileSystem.writeFileString(at("factory/agents/reviewer.md"), "You review changes.\n");
+      yield* fileSystem.writeFileString(
+        at("factory/pipelines/ship.yaml"),
+        `name: ship
+title: "Ship {{inputs.task}}"
+inputs:
+  task: string
+  project: string
+  base: { type: string, default: develop }
+steps:
+  - id: implement
+    agent: implementer
+    workspace: worktree
+    prompt: "Build {{inputs.task}}."
+  - id: review
+    agent: reviewer
+    workspace: { after: implement }
+    prompt: "Review {{steps.implement.branch}}: {{steps.implement.output}}"
+    returns: { verdict: [approve, changes], summary: string }
+  - id: decide
+    gate:
+      title: "{{steps.review.output.verdict}}: {{steps.review.output.summary}}"
+      choices: [Merge, Stop]
+`,
+      );
+      yield* fileSystem.writeFileString(at("factory.ts"), "export default T3.factory();\n");
+      const ticking = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.raceFirst(effect, Effect.forever(TestClock.adjust("1 second")));
+
+      yield* Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* ticking(
+          workflows.start("ship", { task: "login", project: "app" }, { idempotencyKey: "ship-1" }),
+        );
+        const asked = yield* ticking(
+          workflows.waitFor(runId, (run) => run.status === "waiting" && run.detail === "decide"),
+        );
+        assert.equal(asked.title, "Ship login");
+
+        const [implement, review] = launched;
+        const branch = `factory/${runId
+          .replace(/[^A-Za-z0-9]/g, "")
+          .slice(0, 8)
+          .toLowerCase()}-implement`;
+        assert.include(implement?.prompt ?? "", "You implement features.");
+        assert.include(implement?.prompt ?? "", "Build login.");
+        assert.include(implement?.prompt ?? "", `branch \`${branch}\``);
+        assert.deepInclude(implement, {
+          project: "app",
+          model: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+        });
+        assert.deepInclude(implement?.launch, {
+          runtimeMode: "full-access",
+          workspace: { type: "worktree", baseRef: "develop", branch },
+        });
+        // The reviewer works on its own branch, made from the implementer's.
+        assert.include(review?.prompt ?? "", `Review ${branch}: Built it.`);
+        assert.equal(review?.model, undefined);
+        assert.deepInclude(review?.launch?.workspace ?? {}, { type: "worktree", baseRef: branch });
+
+        const question = (yield* workflows.get(runId)).steps.find((step) => step.name === "decide");
+        assert.equal(question?.kind, "ask");
+        yield* ticking(workflows.answer(runId, "decide", { choice: "Merge" }));
+        const done = yield* ticking(workflows.waitFor(runId, (run) => run.status === "completed"));
+        assert.deepEqual(done.result, { verdict: "approve", summary: "Small and tested." });
+      }).pipe(Effect.provide(runtime), Effect.scoped);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a factory file that does not fit says which file and why, and runs nothing of it", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, runtime } = yield* setup();
+    yield* fileSystem.makeDirectory(at("factory/pipelines"), { recursive: true });
+    yield* fileSystem.writeFileString(
+      at("factory/pipelines/broken.yaml"),
+      "name: broken\nsteps:\n  - id: a\n    agent: ghost\n    prompt: x\n",
+    );
+    yield* fileSystem.writeFileString(at("factory.ts"), "export default T3.factory();\n");
+    yield* Effect.gen(function* () {
+      const files = yield* (yield* WorkflowRuntime.WorkflowDefinitions).read;
+      const factory = files.files.find((file) => file.name === "factory.ts");
+      assert.include(
+        JSON.stringify(factory),
+        'pipelines/broken.yaml: step a: agent \\"ghost\\" has no file agents/ghost.md.',
+      );
+      // The other files still run.
+      assert.isTrue(files.files.some((file) => file.name === "hold.ts"));
+    }).pipe(Effect.provide(runtime), Effect.scoped);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a pipeline added to a factory's folder is run without a restart", () =>
+  Effect.gen(function* () {
+    const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    const { fileSystem, at, runtime } = yield* setup((fileSystem) => ({
+      ...fileSystem,
+      watch: () => Stream.fromQueue(changed),
+    }));
+    yield* fileSystem.makeDirectory(at("factory/pipelines"), { recursive: true });
+    yield* fileSystem.makeDirectory(at("factory/agents"), { recursive: true });
+    yield* fileSystem.writeFileString(at("factory/agents/helper.md"), "You help.\n");
+    yield* fileSystem.writeFileString(at("factory.ts"), "export default T3.factory();\n");
+    const names = Effect.flatMap(Workflows.Workflows, (workflows) =>
+      Effect.map(Stream.runHead(Workflows.wholeLists(workflows.watch)), (frame) =>
+        Option.getOrThrow(frame).workflows.map((workflow) => workflow.name),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      assert.notInclude(yield* names, "added");
+      yield* fileSystem.writeFileString(
+        at("factory/pipelines/added.yaml"),
+        "name: added\nproject: p\nsteps:\n  - id: a\n    agent: helper\n    prompt: Help.\n",
+      );
+      yield* Queue.offer(changed, { _tag: "Create", path: at("factory/pipelines/added.yaml") });
+      yield* Effect.gen(function* () {
+        while (!(yield* names).includes("added")) yield* TestClock.adjust("1 second");
+      });
+    }).pipe(Effect.provide(runtime), Effect.scoped);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("the starter factory is added where missing, loads, and never overwrites an edit", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, runtime } = yield* setup();
+    yield* Effect.gen(function* () {
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const added = yield* definitions.addFactoryStarter;
+      assert.deepEqual(added, { changed: true, problems: [] });
+      const files = yield* definitions.read;
+      assert.sameMembers(files.files.find((file) => file.name === "factory.ts")?.workflows ?? [], [
+        "ship@1",
+        "review-and-revise@1",
+      ]);
+
+      const edited = "You implement features, in small commits.\n";
+      yield* fileSystem.writeFileString(at("factory/agents/implementer.md"), edited);
+      yield* definitions.addFactoryStarter;
+      assert.equal(yield* fileSystem.readFileString(at("factory/agents/implementer.md")), edited);
+    }).pipe(Effect.provide(runtime), Effect.scoped);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);

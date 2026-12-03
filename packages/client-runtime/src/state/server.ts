@@ -2112,6 +2112,10 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: workflowDefinitionScheduler,
       concurrency: workflowDefinitionConcurrency,
     }),
+    addFactoryStarter: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:add-factory-starter",
+      tag: WS_METHODS.workflowsAddFactoryStarter,
+    }),
     deleteWorkflowDefinition: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:delete-definition",
       tag: WS_METHODS.workflowsDeleteDefinition,

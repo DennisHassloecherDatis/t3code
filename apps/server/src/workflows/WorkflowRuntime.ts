@@ -33,6 +33,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { loadFactory } from "../factory/factory.ts";
+import { FACTORY_ENTRY, FACTORY_ENTRY_SOURCE, FACTORY_STARTER } from "../factory/factoryStarter.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
@@ -77,6 +79,11 @@ export class WorkflowDefinitions extends Context.Service<
     readonly save: (name: string, source: string) => Effect.Effect<WorkflowDefinitionChangeResult>;
     /** Take a file away, unless runs still need what it defines. */
     readonly remove: (name: string) => Effect.Effect<WorkflowDefinitionChangeResult>;
+    /**
+     * Write the starter factory's agents and pipelines, and the file that loads them, where they
+     * are not there yet. A file already there is kept as it is.
+     */
+    readonly addFactoryStarter: Effect.Effect<WorkflowDefinitionChangeResult>;
   }
 >()("t3/workflows/WorkflowRuntime/WorkflowDefinitions") {}
 
@@ -103,6 +110,10 @@ const LOAD_DEADLINE_MS = 20_000;
 interface Evaluation {
   readonly registered: Array<unknown>;
   open: boolean;
+  /** The folder of the file loading, which a factory's folder is found from. */
+  readonly directory: string;
+  /** Its load's `?n`, under which the files it reads besides its imports are kept. */
+  readonly load: string | undefined;
 }
 const evaluating = new NodeAsyncHooks.AsyncLocalStorage<Evaluation>();
 // Counts loads across runtimes: one started again would otherwise get back the modules of the last.
@@ -168,8 +179,22 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
     current.registered.push(definition);
     return definition;
   }) as typeof api.workflow;
+  // A factory's agents and pipelines are files the load reads, so a change to one loads it again.
+  const factory = ((folder?: string) => {
+    const current = evaluating.getStore();
+    if (current === undefined || !current.open) {
+      throw new Error(
+        "T3.factory was called after its file finished loading. Call it at the top of the file.",
+      );
+    }
+    const loaded = loadFactory(current.directory, folder ?? "factory");
+    const read = current.load === undefined ? undefined : importsOf.get(current.load);
+    for (const file of loaded.read) read?.add(file);
+    current.registered.push(...loaded.definitions);
+    return loaded.definitions;
+  }) as (folder?: string) => ReadonlyArray<WorkflowDefinition>;
   Object.assign(globalThis, {
-    T3: { ...t3, workflow },
+    T3: { ...t3, workflow, factory },
     Effect: effect,
     Schema: schema,
     Option: option,
@@ -223,7 +248,12 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
   const url = NodeURL.pathToFileURL(file).href + (load === 0 ? "" : `?${load}`);
   const definitions = yield* Effect.tryPromise({
     try: () => {
-      const evaluation: Evaluation = { registered: [], open: true };
+      const evaluation: Evaluation = {
+        registered: [],
+        open: true,
+        directory: path.dirname(file),
+        load: load === 0 ? undefined : `?${load}`,
+      };
       forget(file);
       reloadImports();
       return within(evaluate(url, evaluation), deadlineMs).finally(() => {
@@ -348,7 +378,14 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const snapshot = (source: string, files: ReadonlyArray<string>) =>
     Effect.map(
       Effect.forEach(files, (file) =>
-        fileSystem.readFileString(file).pipe(Effect.option, Effect.map(Option.getOrNull)),
+        // A folder a factory lists is followed by what is in it, so a file added there counts.
+        fileSystem.readFileString(file).pipe(
+          Effect.catch(() =>
+            Effect.map(fileSystem.readDirectory(file), (names) => names.toSorted().join("\n")),
+          ),
+          Effect.option,
+          Effect.map(Option.getOrNull),
+        ),
       ),
       (contents) => JSON.stringify([source, ...files.map((file, at) => [file, contents[at]])]),
     );
@@ -813,6 +850,26 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     return yield* taken(name);
   });
 
+  const addFactoryStarter = Effect.fn("WorkflowRuntime.addFactoryStarter")(function* () {
+    if (single) return refusal([alone]);
+    const files: ReadonlyArray<readonly [string, string]> = [
+      ...FACTORY_STARTER.map(
+        ([file, source]) => [path.join(directory, "factory", file), source] as const,
+      ),
+      [path.join(directory, FACTORY_ENTRY), FACTORY_ENTRY_SOURCE],
+    ];
+    for (const [file, source] of files) {
+      if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => true))) continue;
+      const written = yield* fileSystem
+        .makeDirectory(path.dirname(file), { recursive: true })
+        .pipe(Effect.andThen(fileSystem.writeFileString(file, source)), Effect.result);
+      if (written._tag === "Failure") {
+        return refusal([{ message: `Could not write ${file}: ${text(written.failure)}` }]);
+      }
+    }
+    return yield* taken(FACTORY_ENTRY);
+  });
+
   return Context.make(Workflows.Workflows, service).pipe(
     Context.add(
       WorkflowDefinitions,
@@ -850,6 +907,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         remove: Effect.fn("WorkflowDefinitions.remove")(function* (name) {
           return yield* lock.withPermits(1)(remove(name));
         }),
+        addFactoryStarter: lock.withPermits(1)(addFactoryStarter()),
       }),
     ),
   );
@@ -889,6 +947,7 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     remove: Effect.fn("WorkflowDefinitions.remove")(function* () {
       return yield* Effect.succeed({ changed: false, problems: [off] });
     }),
+    addFactoryStarter: Effect.succeed({ changed: false, problems: [off] }),
   });
   const offContext = Context.make(Workflows.Workflows, Workflows.off).pipe(
     Context.add(WorkflowDefinitions, offDefinitions),
@@ -1019,6 +1078,7 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
           remove: Effect.fn("WorkflowDefinitions.remove")(function* (name) {
             return yield* (yield* definitions).remove(name);
           }),
+          addFactoryStarter: Effect.flatMap(definitions, (files) => files.addFactoryStarter),
         }),
       ),
     ),

@@ -160,6 +160,8 @@ export const WorkflowDefinitionFiles = Schema.Struct({
 export type WorkflowDefinitionFiles = typeof WorkflowDefinitionFiles.Type;
 
 export const WorkflowDefinitionGetInput = Schema.Struct({});
+/** Adds the starter factory's agents and pipelines where they are missing. */
+export const WorkflowFactoryStarterInput = Schema.Struct({});
 /** A file by its name in the folder. Saving a name that is not there yet makes the file. */
 export const WorkflowDefinitionSaveInput = Schema.Struct({
   name: Schema.String,

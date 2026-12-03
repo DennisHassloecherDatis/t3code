@@ -446,6 +446,7 @@ import {
   WorkflowDefinitionFiles,
   WorkflowDefinitionGetInput,
   WorkflowDefinitionSaveInput,
+  WorkflowFactoryStarterInput,
   WorkflowRunCancelInput,
   WorkflowRunDetail,
   WorkflowRunGetInput,
@@ -676,6 +677,7 @@ export const WS_METHODS = {
   workflowsCancel: "workflows.cancel",
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
+  workflowsAddFactoryStarter: "workflows.addFactoryStarter",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
@@ -2522,6 +2524,12 @@ const WsWorkflowsSaveDefinitionRpc = Rpc.make(WS_METHODS.workflowsSaveDefinition
   error: EnvironmentAuthorizationError,
 });
 
+const WsWorkflowsAddFactoryStarterRpc = Rpc.make(WS_METHODS.workflowsAddFactoryStarter, {
+  payload: WorkflowFactoryStarterInput,
+  success: WorkflowDefinitionChangeResult,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefinition, {
   payload: WorkflowDefinitionDeleteInput,
   success: WorkflowDefinitionChangeResult,
@@ -2720,6 +2728,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsCancelRpc,
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
+  WsWorkflowsAddFactoryStarterRpc,
   WsWorkflowsDeleteDefinitionRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
