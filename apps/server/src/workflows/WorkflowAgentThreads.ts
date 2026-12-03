@@ -10,7 +10,10 @@ import {
 } from "@t3tools/contracts";
 import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProjection";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  firstUsableModelSelection,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 import * as Digest from "effect/crypto/Digest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -29,8 +32,10 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
+  type AgentLaunch,
   isProjectPath,
   launchOnContinue,
   WorkflowAgentError,
@@ -60,6 +65,22 @@ const failed = (reason: string) => (cause: unknown) =>
     reason: `${reason}: ${refusalOf(cause) ?? (cause instanceof Error ? cause.message : String(cause))}`,
   });
 
+/**
+ * A worktree asked for on its branch is the worktree that already has that branch checked out,
+ * when one does; otherwise what was asked for.
+ */
+export const reuseCheckedOutBranch = (
+  workspace: NonNullable<AgentLaunch["workspace"]>,
+  checkedOut: ReadonlyArray<{ readonly path: string; readonly branch: string | null }>,
+): NonNullable<AgentLaunch["workspace"]> => {
+  if (workspace.type !== "worktree" || workspace.branch === undefined) return workspace;
+  const branch = workspace.branch;
+  const found = checkedOut.find((worktree) => worktree.branch === branch);
+  return found === undefined
+    ? workspace
+    : { type: "existing_worktree", worktreePath: found.path, branch };
+};
+
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -68,6 +89,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
   const linked = yield* WorkflowAgentLinks.make;
+  const git = yield* GitVcsDriver.GitVcsDriver;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
   // A tracker that is down must not cost the step its agent.
@@ -141,6 +163,31 @@ const make = Effect.gen(function* () {
     return resolveProjectSettings(current, projectId, project.value).settings;
   });
 
+  /**
+   * The workspace a new thread gets: a worktree asked for on a branch that an earlier attempt of
+   * the step already checked out is that worktree again, since the branch cannot be made twice.
+   */
+  const workspaceFor = Effect.fn("WorkflowAgentThreads.workspaceFor")(function* (
+    projectId: ProjectId,
+    workspace: AgentLaunch["workspace"],
+  ) {
+    if (workspace?.type !== "worktree" || workspace.branch === undefined) return workspace;
+    const project = yield* projects
+      .getById(projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(project)) return workspace;
+    const paths = yield* git
+      .listWorktreePaths(project.value.workspaceRoot)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const checkedOut = yield* Effect.forEach(paths, (path) =>
+      git.readCurrentBranch(path).pipe(
+        Effect.orElseSucceed(() => null),
+        Effect.map((branch) => ({ path, branch })),
+      ),
+    );
+    return reuseCheckedOutBranch(workspace, checkedOut);
+  });
+
   const projectIdOf = Effect.fn("WorkflowAgentThreads.projectIdOf")(function* (project: string) {
     if (!isProjectPath(project)) return ProjectId.make(project);
     const found = yield* projects
@@ -200,16 +247,21 @@ const make = Effect.gen(function* () {
       }
       const projectId = yield* projectIdOf(input.project);
       const defaults = yield* projectDefaults(projectId);
+      const available = yield* providers.getProviders;
+      // A workflow runs unattended, so a project without a default model takes the first
+      // provider that can run rather than stopping the run on it.
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
           ? (resolveNewThreadModelSelection({
               defaultSelection: defaults.defaultModelSelection,
               fallbackSelection: defaults.fallbackModelSelection,
-              providers: yield* providers.getProviders,
+              providers: available,
               settings: defaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
-            }).selection ?? undefined)
+            }).selection ??
+            firstUsableModelSelection({ providers: available, settings: defaults, projectId }) ??
+            undefined)
           : {
               instanceId: ProviderInstanceId.make(input.model.instanceId),
               model: input.model.model,
@@ -217,7 +269,7 @@ const make = Effect.gen(function* () {
             };
       if (modelSelection === undefined) {
         return yield* new WorkflowAgentError({
-          reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,
+          reason: `No provider can run for project ${input.project}. Sign in to one, or give the agent step a \`model\`.`,
         });
       }
       const launched = yield* launches
@@ -230,7 +282,9 @@ const make = Effect.gen(function* () {
           modelSelection,
           runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
           interactionMode: input.launch?.interactionMode ?? "default",
-          workspaceStrategy: input.launch?.workspace ?? { type: "root" },
+          workspaceStrategy: (yield* workspaceFor(projectId, input.launch?.workspace)) ?? {
+            type: "root",
+          },
           initialMessage: { messageId, text: input.prompt, attachments: [], ...outputSchema },
           createdBy: "system",
           creationSource: "server",

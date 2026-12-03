@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
+import { jsonSchemaOf } from "../workflows/workflow.ts";
 import { compilePipeline, factoryBranch } from "./factoryCompile.ts";
 import { FactorySpecError, readAgent, readPipeline } from "./factorySpec.ts";
 import { renderTemplate } from "./factoryTemplate.ts";
@@ -232,6 +233,21 @@ describe("compilePipeline", () => {
         ),
       ),
     ).toBe('p.yaml: step a: timeout "2h" must read like "30 minutes" or "2 hours".');
+  });
+
+  it("offers a project input as a pick of projects in the start form's schema", () => {
+    const definition = compilePipeline(
+      "p.yaml",
+      readPipeline(
+        "p.yaml",
+        "name: ship\ninputs:\n  project: project\nsteps:\n  - id: a\n    agent: implementer\n    prompt: x",
+      ),
+      agents,
+    );
+    expect(jsonSchemaOf(definition.payload)).toMatchObject({
+      properties: { project: { type: "string", format: "t3-project" } },
+      required: ["project"],
+    });
   });
 
   it("names a step's branch after the run and the step", () => {

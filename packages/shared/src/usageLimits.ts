@@ -115,6 +115,38 @@ export function resolveNewThreadModelSelection(input: {
   };
 }
 
+/**
+ * A model to start a thread on when neither the caller nor the project names one: the default
+ * model of the first provider that is on, installed, signed in, available and allowed for the
+ * project, or its first current model when it marks none.
+ */
+export function firstUsableModelSelection(input: {
+  readonly providers: readonly ServerProvider[];
+  readonly settings?: ServerSettings;
+  readonly projectId?: ProjectId | null;
+}): ModelSelection | null {
+  for (const provider of input.providers) {
+    if (
+      !provider.enabled ||
+      !provider.installed ||
+      provider.auth.status === "unauthenticated" ||
+      !isProviderAvailable(provider) ||
+      (input.settings !== undefined &&
+        !resolveProjectProviderInstanceEnabled(
+          input.settings,
+          input.projectId ?? null,
+          provider.instanceId,
+        ))
+    ) {
+      continue;
+    }
+    const current = provider.models.filter((model) => model.isLegacy !== true);
+    const model = current.find((candidate) => candidate.isDefault === true) ?? current[0];
+    if (model !== undefined) return { instanceId: provider.instanceId, model: model.slug };
+  }
+  return null;
+}
+
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
 export const CHATGPT_USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded";
 /** A ChatGPT Business admin caps plan use in other apps; only the admin can raise it. */

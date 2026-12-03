@@ -25,6 +25,7 @@ import {
   paceOf,
   paceRemainingPercent,
   usesChatGptSharing,
+  firstUsableModelSelection,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
 import { collectLimitNotices } from "./usageLimitsCopy.ts";
@@ -2082,5 +2083,43 @@ describe("ChatGPT sharing presentation", () => {
         auth: { status: "unauthenticated", subscriptionSharing: true },
       }),
     ).toBe(false);
+  });
+});
+
+describe("firstUsableModelSelection", () => {
+  const model = (slug: string, fields: { isDefault?: boolean; isLegacy?: boolean } = {}) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: null,
+    ...fields,
+  });
+
+  it("takes the default model of the first provider that can run", () => {
+    expect(
+      firstUsableModelSelection({
+        providers: [
+          provider({ instanceId: ProviderInstanceId.make("off"), enabled: false }),
+          provider({
+            instanceId: ProviderInstanceId.make("signed-out"),
+            auth: { status: "unauthenticated" },
+            models: [model("x", { isDefault: true })],
+          }),
+          provider({
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            models: [model("old", { isLegacy: true }), model("a"), model("b", { isDefault: true })],
+          }),
+        ],
+      }),
+    ).toEqual({ instanceId: "claudeAgent", model: "b" });
+  });
+
+  it("takes the first current model when none is the default, and nothing without providers", () => {
+    expect(
+      firstUsableModelSelection({
+        providers: [provider({ models: [model("old", { isLegacy: true }), model("new")] })],
+      }),
+    ).toEqual({ instanceId: "codex", model: "new" });
+    expect(firstUsableModelSelection({ providers: [] })).toBeNull();
   });
 });

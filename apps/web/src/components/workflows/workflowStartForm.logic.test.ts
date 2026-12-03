@@ -18,6 +18,7 @@ const schema = {
     mode: { type: "string", enum: ["fast", "safe"] },
     tags: { type: "array", items: { type: "string" } },
     note: { $ref: "#/$defs/Note" },
+    where: { type: "string", format: "t3-project" },
   },
   required: ["repo", "count", "mode", "tags"],
   additionalProperties: true,
@@ -36,6 +37,7 @@ describe("readWorkflowStartFields", () => {
       ["mode", "choice", true],
       ["tags", "lines", true],
       ["note", "text", false],
+      ["where", "project", false],
     ]);
     expect(readWorkflowStartFields(schema)?.[0]?.description).toBe("owner/name");
   });

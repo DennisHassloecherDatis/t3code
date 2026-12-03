@@ -106,6 +106,12 @@ export type WorkflowHook = typeof WorkflowHook.Type;
 
 /** What a client shows of workflows: recent runs, newest first, and the questions still open. */
 /** A workflow this server has registered, at its newest version, and what starts it. */
+/**
+ * The JSON Schema `format` of a payload field that names a project, by its id: a start form offers
+ * the environment's projects for it instead of free text.
+ */
+export const WORKFLOW_PROJECT_INPUT_FORMAT = "t3-project";
+
 export const WorkflowSummary = Schema.Struct({
   name: Schema.String,
   version: Schema.Number,

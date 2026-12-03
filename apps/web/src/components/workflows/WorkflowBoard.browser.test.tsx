@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { WS_METHODS } from "@t3tools/contracts";
+import { ProjectId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -30,7 +30,10 @@ vi.mock(
 
 it("shows runs as a board and starts a new run from a form built from its payload", async () => {
   await page.viewport(1400, 900);
-  using _environment = installFakeEnvironment([], { settings: { workflowsEnabled: true } });
+  using _environment = installFakeEnvironment([], {
+    settings: { workflowsEnabled: true },
+    extraProjects: [{ id: ProjectId.make("project-app"), title: "App" }],
+  });
   const run = {
     runId: "run-1",
     workflow: "ship",
@@ -59,9 +62,10 @@ it("shows runs as a board and starts a new run from a form built from its payloa
             type: "object",
             properties: {
               repo: { type: "string" },
+              project: { type: "string", format: "t3-project" },
               dryRun: { anyOf: [{ type: "boolean" }, { type: "null" }] },
             },
-            required: ["repo"],
+            required: ["repo", "project"],
           },
           triggers: [],
         },
@@ -113,9 +117,14 @@ it("shows runs as a board and starts a new run from a form built from its payloa
   expect(started).toEqual([]);
 
   await userEvent.fill(page.getByLabelText("repo"), "acme/app");
+  // The project is picked from the environment's projects, not typed.
+  await userEvent.click(page.getByRole("combobox", { name: "project" }));
+  await userEvent.click(page.getByRole("option", { name: /App/ }));
   await userEvent.click(page.getByRole("button", { name: "Start run" }));
   await vi.waitFor(() =>
-    expect(started).toEqual([{ workflow: "ship", input: { repo: "acme/app" } }]),
+    expect(started).toEqual([
+      { workflow: "ship", input: { repo: "acme/app", project: "project-app" } },
+    ]),
   );
   // The started run opens in place of the board.
   await vi.waitFor(() => expect(router.state.location.search).toMatchObject({ run: "run-1" }));

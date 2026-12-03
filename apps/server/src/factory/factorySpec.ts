@@ -3,7 +3,9 @@
 import * as Schema from "effect/Schema";
 import { parse as parseYaml } from "yaml";
 
-export type InputType = "string" | "number" | "boolean";
+/** `project` is text naming a project, which a start form offers as a pick of projects. */
+const INPUT_TYPES = ["string", "number", "boolean", "project"] as const;
+export type InputType = (typeof INPUT_TYPES)[number];
 
 export interface InputSpec {
   readonly type: InputType;
@@ -196,14 +198,19 @@ const parseDocument = (file: string, source: string): unknown => {
 
 const readInput = (reader: Reader, name: string, raw: unknown): InputSpec => {
   // `task: string` is short for `task: { type: string, required: true }`.
-  if (raw === "string" || raw === "number" || raw === "boolean")
+  if (raw === "string" || raw === "number" || raw === "boolean" || raw === "project") {
     return { type: raw, required: true };
+  }
   if (!isFields(raw)) reader.fail(`input ${name} must be a type or a map of fields.`);
   const input = new Reader(reader.file, `input ${name}`, raw);
   input.only(["type", "required", "description", "default", "choices"]);
-  const type = input.oneOf("type", ["string", "number", "boolean"] as const) ?? "string";
+  const type = input.oneOf("type", INPUT_TYPES) ?? "string";
   const fallback = raw.default;
-  if (fallback !== undefined && typeof fallback !== type) input.fail(`default must be a ${type}.`);
+  // A project is named by text: its id or its folder.
+  const valueType = type === "project" ? "string" : type;
+  if (fallback !== undefined && typeof fallback !== valueType) {
+    input.fail(`default must be a ${valueType}.`);
+  }
   const choices = input.texts("choices");
   if (choices !== undefined && type !== "string") input.fail("choices are only for a string.");
   if (raw.required !== undefined && typeof raw.required !== "boolean")

@@ -1,3 +1,5 @@
+import { WORKFLOW_PROJECT_INPUT_FORMAT } from "@t3tools/contracts";
+
 /**
  * A workflow's payload as a form: the JSON Schema its summary carries, read into fields a person
  * can fill. A payload the fields cannot say (nested objects, unions) is typed as JSON instead.
@@ -5,7 +7,15 @@
 
 type JsonObject = { readonly [key: string]: unknown };
 
-export type WorkflowStartFieldKind = "text" | "number" | "integer" | "boolean" | "choice" | "lines";
+/** `project` is a project of the environment, picked from a list and sent as its id. */
+export type WorkflowStartFieldKind =
+  | "text"
+  | "number"
+  | "integer"
+  | "boolean"
+  | "choice"
+  | "lines"
+  | "project";
 
 export interface WorkflowStartField {
   readonly name: string;
@@ -42,7 +52,7 @@ function fieldKind(schema: JsonObject, defs: JsonObject): WorkflowStartField["ki
   }
   switch (schema.type) {
     case "string":
-      return "text";
+      return schema.format === WORKFLOW_PROJECT_INPUT_FORMAT ? "project" : "text";
     case "number":
       return "number";
     case "integer":

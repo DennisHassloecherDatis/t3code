@@ -4,6 +4,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { WORKFLOW_PROJECT_INPUT_FORMAT } from "@t3tools/contracts";
 
 import { stop, title, workflow, type WorkflowDefinition } from "../workflows/workflow.ts";
 import { agent, ask, type AgentThread } from "../workflows/workflowAgent.ts";
@@ -25,9 +26,11 @@ const inputSchema = (input: InputSpec): Schema.Top => {
       ? Schema.Number
       : input.type === "boolean"
         ? Schema.Boolean
-        : input.choices === undefined
-          ? Schema.String
-          : Schema.Literals(input.choices);
+        : input.type === "project"
+          ? Schema.String.annotate({ format: WORKFLOW_PROJECT_INPUT_FORMAT })
+          : input.choices === undefined
+            ? Schema.String
+            : Schema.Literals(input.choices);
   const described =
     input.description === undefined ? base : base.annotate({ description: input.description });
   return input.required ? described : Schema.optional(described);
@@ -107,7 +110,7 @@ const brief = (agentSpec: AgentSpec, prompt: string, branch: string | undefined)
       ? []
       : [
           "",
-          `You work on the branch \`${branch}\`. Commit your changes to it before you finish: the steps after you build on that branch.`,
+          `You work on the branch \`${branch}\`. If you change files, commit them to it before you finish: the steps after you build on that branch. Make no commit when you changed nothing.`,
         ]),
   ].join("\n");
 

@@ -8,6 +8,7 @@ import { T, useGT } from "gt-react";
 import { PlayIcon } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 
+import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -96,6 +97,10 @@ function WorkflowStartForm({
     fields === null ? {} : initialWorkflowStartValues(fields),
   );
   const [json, setJson] = useState("{}");
+  // A project field offers this environment's projects; scratch threads have no project to name.
+  const projects = useProjects().filter(
+    (project) => project.environmentId === environmentId && project.isScratch !== true,
+  );
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const canStart = useAtomValue(serverEnvironment.startWorkflowRun.permissionAtom(environmentId));
@@ -208,6 +213,7 @@ function WorkflowStartForm({
             <WorkflowStartFieldInput
               key={`${name}:${field.name}`}
               field={field}
+              projects={projects}
               value={values[field.name]}
               onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
             />
@@ -232,12 +238,20 @@ function WorkflowStartForm({
   );
 }
 
+interface ProjectOption {
+  readonly id: string;
+  readonly title: string;
+  readonly workspaceRoot: string;
+}
+
 function WorkflowStartFieldInput({
   field,
+  projects,
   value,
   onChange,
 }: {
   readonly field: WorkflowStartField;
+  readonly projects: ReadonlyArray<ProjectOption>;
   readonly value: string | boolean | undefined;
   readonly onChange: (value: string | boolean) => void;
 }) {
@@ -279,7 +293,28 @@ function WorkflowStartFieldInput({
       <label htmlFor={id} className="block">
         {label}
       </label>
-      {field.kind === "choice" ? (
+      {field.kind === "project" ? (
+        <Select value={text} onValueChange={(next) => onChange(next ?? "")}>
+          <SelectTrigger id={id} aria-label={field.name}>
+            <SelectValue>
+              {projects.find((project) => project.id === text)?.title ??
+                (projects.length === 0 ? gt`No projects yet` : gt`Pick a project`)}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            {projects.map((project) => (
+              <SelectItem key={project.id} value={project.id}>
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate">{project.title}</span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {project.workspaceRoot}
+                  </span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      ) : field.kind === "choice" ? (
         <Select value={text} onValueChange={(next) => onChange(next ?? "")}>
           <SelectTrigger id={id} aria-label={field.name}>
             <SelectValue>{text === "" ? gt`None` : text}</SelectValue>

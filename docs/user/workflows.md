@@ -58,7 +58,7 @@ A factory describes workflows as files instead of code. Click **Add starter fact
 
 ```md
 ---
-provider: claudeAgent # with model; leave both out for the project's default
+provider: claudeAgent # with model; left out: the project's default, else the first signed-in provider
 model: claude-opus-5-5
 options: { effort: high }
 runtime_mode: full-access # approval-required, auto-accept-edits, auto, full-access
@@ -79,7 +79,7 @@ concurrency: 2 # optional
 project: "{{inputs.project}}" # the default: a project id or folder
 inputs:
   task: string # required text
-  project: string
+  project: project # picked from the environment's projects in New run
   base: { type: string, default: main }
 steps:
   - id: implement
@@ -102,7 +102,7 @@ steps:
     prompt: Push the branch and open a pull request. Reply with its URL.
 ```
 
-- Each worktree step works on a branch of its own, `factory/<run>-<step>`, and is told to commit to it so later steps build on it.
+- Each worktree step works on a branch of its own, `factory/<run>-<step>`, and is told to commit what it changes there so later steps build on it. A step tried again, or resumed, goes on in the worktree its earlier try left on that branch.
 - Templates refer to `inputs.<name>`, `steps.<id>.output` (or one of its `returns` fields), `steps.<id>.branch`, a gate's `steps.<id>.choice` and `.reason`, and `run.id`. Each one is checked when the pipeline loads.
 - Quote text with a comma inside `{ … }`: `description: "The project, by id"`.
 

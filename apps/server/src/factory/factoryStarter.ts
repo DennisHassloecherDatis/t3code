@@ -12,9 +12,10 @@ export const FACTORY_STARTER: ReadonlyArray<readonly [path: string, source: stri
   [
     "agents/implementer.md",
     `---
-# Which model builds. Leave both out to use the project's default.
-# provider: claudeAgent
-# model: claude-opus-5-5
+# Which model builds, as the model picker names them, for example:
+#   provider: claudeAgent
+#   model: claude-opus-5-5
+# Left out, the project's default model runs, or else the first provider you are signed in to.
 runtime_mode: full-access
 timeout: 2 hours
 ---
@@ -29,9 +30,11 @@ You are a careful software engineer working in this repository.
   [
     "agents/reviewer.md",
     `---
-# A reviewer on another model family than the implementer catches more.
-# provider: codex
-# model: gpt-5.5
+# A reviewer on another model family than the implementer catches more. Name one your account
+# can run, for example:
+#   provider: codex
+#   model: gpt-6.1-sol
+# Left out, it runs on the same default as the implementer.
 runtime_mode: full-access
 timeout: 1 hour
 ---
@@ -49,7 +52,7 @@ description: Implement a task, review it on a second model, and open a pull requ
 title: "Ship: {{inputs.task}}"
 inputs:
   task: { type: string, description: "What to build or fix" }
-  project: { type: string, description: "The project, by its id or folder" }
+  project: { type: project, description: "The project to work in" }
   base: { type: string, default: main, description: "The branch to start from" }
 steps:
   - id: implement
@@ -93,7 +96,7 @@ description: Implement, review, revise once with the review's findings, then dec
 title: "Revise: {{inputs.task}}"
 inputs:
   task: { type: string, description: "What to build or fix" }
-  project: { type: string, description: "The project, by its id or folder" }
+  project: { type: project, description: "The project to work in" }
   base: { type: string, default: main, description: "The branch to start from" }
 steps:
   - id: implement
@@ -112,8 +115,8 @@ steps:
   - id: revise
     continue: implement
     prompt: |
-      A reviewer looked at your change. Address what holds up, say why for what does not, and
-      commit again:
+      A reviewer looked at your change. Address what holds up and say why for what does not.
+      Commit only what you change; when nothing needs changing, say so and commit nothing:
 
       {{steps.review.output.findings}}
   - id: decide
