@@ -109,6 +109,10 @@ export type WorkflowHook = typeof WorkflowHook.Type;
 export const WorkflowSummary = Schema.Struct({
   name: Schema.String,
   version: Schema.Number,
+  /** Optional human-readable description shown in Factory/New Job pickers. */
+  description: Schema.optional(Schema.String),
+  /** JSON Schema of the workflow's payload, for rendering dynamic start forms. */
+  payloadSchema: Schema.optional(Schema.Json),
   /** In words: "every 1h", "daily at 09:00", "webhook issues". Empty when only started by hand. */
   triggers: Schema.Array(Schema.String),
   /** The kinds of question it declares, in that order, each with its label. Absent when none. */
@@ -311,8 +315,34 @@ export const WorkflowRunDetail = Schema.Struct({
   run: WorkflowRun,
   steps: Schema.Array(WorkflowStep),
   references: Schema.Array(WorkflowRunReference),
+  /** The payload the run was started with, when still stored. */
+  input: Schema.optional(Schema.Json),
 });
 export type WorkflowRunDetail = typeof WorkflowRunDetail.Type;
+
+export const WorkflowRunStartInput = Schema.Struct({
+  workflow: Schema.String,
+  input: Schema.Json,
+  /** Deduplication key; when omitted, the server generates a unique key. */
+  idempotencyKey: Schema.optional(Schema.String),
+  /** Optional workflow version to run; defaults to the newest registered version. */
+  version: Schema.optional(Schema.Number),
+});
+export type WorkflowRunStartInput = typeof WorkflowRunStartInput.Type;
+
+export const WorkflowRunStartResult = Schema.Struct({
+  runId: Schema.String,
+});
+export type WorkflowRunStartResult = typeof WorkflowRunStartResult.Type;
+
+export const WorkflowRunRerunInput = Schema.Struct({
+  runId: Schema.String,
+  /** Optional payload override; defaults to the original run's stored input. */
+  input: Schema.optional(Schema.Json),
+  /** Optional deduplication key; when omitted, the server generates a unique key. */
+  idempotencyKey: Schema.optional(Schema.String),
+});
+export type WorkflowRunRerunInput = typeof WorkflowRunRerunInput.Type;
 
 /** A person's answer to a `WorkflowQuestion`: one of its choices and, if they gave one, why. */
 export const WorkflowAnswerInput = Schema.Struct({

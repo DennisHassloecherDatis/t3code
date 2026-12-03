@@ -2486,6 +2486,22 @@ export const layerWsRpc = (
             ),
             Effect.mapError(toWorkflowRequestError),
           ),
+        [WS_METHODS.workflowsStart]: (input) =>
+          workflows
+            .start(input.workflow, input.input, {
+              idempotencyKey: input.idempotencyKey ?? NodeCrypto.randomUUID(),
+              ...(input.version === undefined ? {} : { version: input.version }),
+            })
+            .pipe(Effect.mapError(toWorkflowRequestError)),
+        [WS_METHODS.workflowsRerun]: (input) =>
+          workflows
+            .rerun(input.runId, {
+              ...(input.input === undefined ? {} : { input: input.input }),
+              ...(input.idempotencyKey === undefined
+                ? {}
+                : { idempotencyKey: input.idempotencyKey }),
+            })
+            .pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsResume]: (input) =>
           workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsCancel]: (input) =>

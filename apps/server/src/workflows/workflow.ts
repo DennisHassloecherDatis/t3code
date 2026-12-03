@@ -876,6 +876,7 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   readonly "~types"?: { readonly payload: (payload: P) => void; readonly returns: A };
   readonly name: string;
   readonly version: number;
+  readonly description?: string | undefined;
   readonly payload: Schema.Codec<unknown, unknown>;
   readonly returns: Schema.Codec<unknown, unknown>;
   /** How long a paused run rests before it is resumed by itself, per pause in a row. */
@@ -993,6 +994,7 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
   name: string,
   options: {
     readonly version: number;
+    readonly description?: string;
     readonly payload: Schema.Codec<P, PI>;
     readonly returns?: Schema.Codec<A, AI>;
     readonly resumeAfter?: ReadonlyArray<Duration.Input>;
@@ -1020,6 +1022,7 @@ export const workflow = <P, PI, A = void, AI = void, EndError = never>(
 ): WorkflowDefinition<P, A> => {
   checkOptions(`workflow("${name}")`, options, [
     "version",
+    "description",
     "payload",
     "returns",
     "resumeAfter",
@@ -1046,6 +1049,7 @@ const definitionOf = <P, PI, A, AI, EndError>(
 ): WorkflowDefinition<P, A> => ({
   name,
   version: options.version,
+  ...(options.description === undefined ? {} : { description: options.description }),
   // Erased here, once: the registry holds workflows of every payload and result type.
   payload: options.payload as Schema.Codec<unknown, unknown>,
   // Without a schema the result is whatever JSON the body returned: dropping it would be a

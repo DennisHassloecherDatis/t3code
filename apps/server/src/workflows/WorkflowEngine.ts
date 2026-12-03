@@ -46,6 +46,7 @@ import {
   type EngineWorkflow,
   engineTag,
   engineWorkflow,
+  jsonSchemaOf,
   layerDefinition,
   text,
   wakeOf,
@@ -952,23 +953,33 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         : ""
     }`;
   };
+  const safePayloadSchema = (payload: Schema.Codec<unknown, unknown>): Schema.Json | undefined => {
+    try {
+      return jsonSchemaOf(payload) as Schema.Json;
+    } catch {
+      return undefined;
+    }
+  };
   const summaries = [...new Set(registered.map(([definition]) => definition.name))].flatMap(
     (name) => {
       const found = latest(name);
-      return found === undefined
-        ? []
-        : [
-            {
-              name,
-              version: found[0].version,
-              triggers: found[0].triggers.map(triggerText),
-              ...(Object.keys(found[0].asks).length === 0
-                ? {}
-                : {
-                    asks: Object.entries(found[0].asks).map(([kind, label]) => ({ kind, label })),
-                  }),
-            },
-          ];
+      if (found === undefined) return [];
+      const [definition] = found;
+      const payloadSchema = safePayloadSchema(definition.payload);
+      return [
+        {
+          name,
+          version: definition.version,
+          ...(definition.description === undefined ? {} : { description: definition.description }),
+          ...(payloadSchema === undefined ? {} : { payloadSchema }),
+          triggers: definition.triggers.map(triggerText),
+          ...(Object.keys(definition.asks).length === 0
+            ? {}
+            : {
+                asks: Object.entries(definition.asks).map(([kind, label]) => ({ kind, label })),
+              }),
+        },
+      ];
     },
   );
   const snapshot = Effect.all({
@@ -1320,6 +1331,29 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       yield* cancelRun(yield* requireRun(runId), reason, true);
     },
   );
+  const rerun: Workflows["Service"]["rerun"] = Effect.fn("Workflows.rerun")(
+    function* (runId, options) {
+      const row = yield* requireRun(runId);
+      const nextInput =
+        options?.input !== undefined
+          ? options.input
+          : row.input_json !== null
+            ? WorkflowStore.jsonValue(row.input_json)
+            : undefined;
+      if (nextInput === undefined) {
+        return yield* new WorkflowInputError({
+          problem: `Workflow run ${runId} has no stored input to rerun with.`,
+        });
+      }
+      const subject =
+        row.subject_json === null ? undefined : WorkflowStore.subjectOf(row.subject_json);
+      const idempotencyKey = options?.idempotencyKey ?? `rerun:${runId}:${yield* random.uuidV4()}`;
+      return yield* start(row.workflow, nextInput, {
+        idempotencyKey,
+        ...(subject === undefined ? {} : { subject }),
+      });
+    },
+  );
 
   const repeatSweep = (work: Effect.Effect<void>, interval: Duration.Duration) =>
     work.pipe(
@@ -1370,6 +1404,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   return Workflows.of({
     start,
+    rerun,
     hooks: Effect.succeed(hooks.map(({ workflow, name, path }) => ({ workflow, name, path }))),
     // A cancelled run whose cleanup has not worked yet still needs its version to run it.
     unfinished: Effect.map(
@@ -1393,6 +1428,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       return {
         run: toRun(row),
         references: yield* store.references(runId),
+        ...(row.input_json === null ? {} : { input: WorkflowStore.jsonValue(row.input_json) }),
         steps: steps.map((step) => ({
           name: step.name,
           kind: step.kind,

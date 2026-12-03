@@ -2404,11 +2404,14 @@ it.effect("a watcher is sent the runs again when one changes", () =>
         );
         assert.deepStrictEqual([first.runs, first.questions], [[], []]);
         // What exists is listed before anything has run, with what starts it.
-        assert.deepInclude(first.workflows, {
-          name: "inbound",
-          version: 1,
-          triggers: ["webhook push"],
-        });
+        assert.deepInclude(
+          first.workflows.map(({ name, version, triggers }) => ({ name, version, triggers })),
+          {
+            name: "inbound",
+            version: 1,
+            triggers: ["webhook push"],
+          },
+        );
         const { runId } = yield* workflows.start(
           "review",
           { change: "c9", timeout: "1 hour" },
@@ -4505,4 +4508,102 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
       }).pipe(Effect.scoped),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "workflow summaries include description and payloadSchema, and rerun reuses or overrides input",
+  () =>
+    Effect.gen(function* () {
+      const described = workflow(
+        "described",
+        {
+          version: 1,
+          description: "Build and verify a feature branch.",
+          payload: Schema.Struct({
+            repo: Schema.String,
+            dryRun: Schema.optional(Schema.Boolean),
+          }),
+          returns: Schema.Struct({ repo: Schema.String, dryRun: Schema.Boolean }),
+        },
+        (payload) => Effect.succeed({ repo: payload.repo, dryRun: payload.dryRun ?? false }),
+      );
+      const skippable = workflow(
+        "skippable",
+        {
+          version: 1,
+          payload: Schema.Struct({ note: Schema.String }),
+        },
+        Effect.fn(function* () {
+          return yield* skip("nothing to do");
+        }),
+      );
+
+      const { boot } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const firstFrame = Option.getOrThrow(
+            yield* Stream.runHead(Workflows.wholeLists(workflows.watch)),
+          );
+          const summary = firstFrame.workflows.find((item) => item.name === "described");
+          assert.isDefined(summary);
+          assert.equal(summary.description, "Build and verify a feature branch.");
+          assert.isObject(summary.payloadSchema);
+          const schema = summary.payloadSchema as {
+            readonly type?: string;
+            readonly properties?: Record<string, unknown>;
+            readonly required?: ReadonlyArray<string>;
+          };
+          assert.equal(schema.type, "object");
+          assert.isDefined(schema.properties?.repo);
+          assert.isDefined(schema.properties?.dryRun);
+          assert.include(schema.required ?? [], "repo");
+
+          const started = yield* workflows.start(
+            "described",
+            { repo: "acme/app", dryRun: true },
+            {
+              idempotencyKey: "described-1",
+              subject: {
+                kind: "url",
+                key: "https://example.com/1",
+                address: { url: "https://example.com/1" },
+                title: "Example 1",
+                url: "https://example.com/1",
+              },
+            },
+          );
+          const done = yield* workflows.waitFor(started.runId, status("completed"));
+          assert.deepEqual(done.result, { repo: "acme/app", dryRun: true });
+
+          const detail = yield* workflows.get(started.runId);
+          assert.deepEqual(detail.input, { repo: "acme/app", dryRun: true });
+
+          const rerunSame = yield* workflows.rerun(started.runId);
+          assert.notEqual(rerunSame.runId, started.runId);
+          const rerunSameDone = yield* workflows.waitFor(rerunSame.runId, status("completed"));
+          assert.deepEqual(rerunSameDone.result, { repo: "acme/app", dryRun: true });
+          assert.equal(rerunSameDone.subject?.url, "https://example.com/1");
+
+          const rerunOverride = yield* workflows.rerun(started.runId, {
+            input: { repo: "acme/other", dryRun: false },
+          });
+          const rerunOverrideDone = yield* workflows.waitFor(
+            rerunOverride.runId,
+            status("completed"),
+          );
+          assert.deepEqual(rerunOverrideDone.result, { repo: "acme/other", dryRun: false });
+
+          const skippedRun = yield* workflows.start(
+            "skippable",
+            { note: "skip me" },
+            { idempotencyKey: "skip-1" },
+          );
+          yield* workflows.waitFor(skippedRun.runId, status("skipped"));
+          const rerunSkippedError = yield* workflows.rerun(skippedRun.runId).pipe(Effect.flip);
+          assert.equal(rerunSkippedError._tag, "WorkflowInputError");
+        }).pipe(Effect.scoped),
+        [described, skippable],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

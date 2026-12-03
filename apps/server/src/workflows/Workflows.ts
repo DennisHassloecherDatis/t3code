@@ -119,6 +119,14 @@ export class Workflows extends Context.Service<
       /** Who answered, as the server knows them; kept with the answer. */
       answeredBy?: { readonly label: string; readonly sessionId?: string | undefined },
     ) => Effect.Effect<void, WorkflowInputError>;
+    /** Start a new run of an existing run's workflow, reusing its stored input unless overridden. */
+    readonly rerun: (
+      runId: string,
+      options?: {
+        readonly input?: unknown;
+        readonly idempotencyKey?: string | undefined;
+      },
+    ) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
     /** Run a paused run's failed step again. */
     readonly resume: (runId: string) => Effect.Effect<void, WorkflowError>;
     readonly cancel: (runId: string, reason?: string) => Effect.Effect<void, WorkflowError>;
@@ -136,6 +144,7 @@ export class Workflows extends Context.Service<
         readonly run: WorkflowStore.WorkflowRun;
         readonly steps: ReadonlyArray<WorkflowStore.WorkflowStep>;
         readonly references: ReadonlyArray<WorkflowRunReference>;
+        readonly input?: Schema.Json;
       },
       WorkflowRunNotFoundError | WorkflowInputError
     >;
@@ -214,6 +223,7 @@ const refuse = Effect.fn("Workflows.disabled")(function* () {
 /** The service with nothing registered and no engine behind it. */
 export const disabled = Workflows.of({
   start: refuse,
+  rerun: refuse,
   signal: refuse,
   answer: refuse,
   resume: refuse,
@@ -274,6 +284,7 @@ const refuseOff = Effect.fn("Workflows.off")(function* () {
 export const off = Workflows.of({
   ...disabled,
   start: refuseOff,
+  rerun: refuseOff,
   signal: refuseOff,
   answer: refuseOff,
   resume: refuseOff,
