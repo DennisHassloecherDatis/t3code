@@ -3,7 +3,7 @@ import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { FileCode2Icon } from "lucide-react";
+import { FileCode2Icon, KanbanSquareIcon, ListIcon, PlusIcon } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -43,6 +43,7 @@ import { PreviewPanelShell } from "../preview/PreviewPanelShell";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -52,6 +53,8 @@ import {
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { getWorkflowsShortcutContext, WorkflowRunsView, WorkflowsEmpty } from "./WorkflowRunsView";
 import WorkflowPane from "./WorkflowPane";
+import { WorkflowBoard } from "./WorkflowBoard";
+import { WorkflowStartDialog } from "./WorkflowStartDialog";
 import {
   activeWorkflowPaneTab,
   toggleWorkflowPaneTab,
@@ -66,6 +69,8 @@ const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor")
 export interface WorkflowsSearch extends WorkflowPaneState {
   readonly env?: string | undefined;
   readonly run?: string | undefined;
+  /** Show the runs as a board of columns instead of a list beside the open run. */
+  readonly view?: "board" | undefined;
   /** Show the definition files instead of the runs: all of them, or `file` in the editor. */
   readonly definitions?: boolean;
   readonly file?: string | undefined;
@@ -113,6 +118,14 @@ export function WorkflowsPage() {
       : null;
   const run = search.run === undefined ? {} : { run: search.run };
   const editing = search.definitions === true || search.file !== undefined;
+  // The board is a way of looking at the runs; opening one leaves it for the run's feed.
+  const board = search.view === "board" && !editing;
+  const [startOpen, setStartOpen] = useState(false);
+  const live = useEnvironmentQuery(
+    environmentId === null || editing
+      ? null
+      : serverEnvironment.workflowsLive({ environmentId, input: {} }),
+  );
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
@@ -174,6 +187,7 @@ export function WorkflowsPage() {
     if (!selectThreadRightPanelState(byThreadKey, WORKFLOWS_PANEL_REF).isOpen) return null;
     return opener && canReturnFocusTo(opener) ? opener : origin;
   });
+  const openRun = (runId: string) => go({ ...env, run: runId });
   const selectRun = (runId: string | null) =>
     select({ ...env, ...(runId === null ? {} : { run: runId }) });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -325,6 +339,30 @@ export function WorkflowsPage() {
               <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
             )}
             {environmentId === null || editing ? null : (
+              <ToggleGroup
+                aria-label={gt`How to show the runs`}
+                size="sm"
+                value={[board ? "board" : "list"]}
+                onValueChange={(next) => {
+                  if (next[0] === "board") select({ ...env, view: "board" });
+                  else if (next[0] === "list") select({ ...env });
+                }}
+              >
+                <Toggle value="list" aria-label={gt`List`} title={gt`List`}>
+                  <ListIcon />
+                </Toggle>
+                <Toggle value="board" aria-label={gt`Board`} title={gt`Board`}>
+                  <KanbanSquareIcon />
+                </Toggle>
+              </ToggleGroup>
+            )}
+            {environmentId === null || editing ? null : (
+              <Button size="sm" onClick={() => setStartOpen(true)}>
+                <PlusIcon />
+                <T context="button: start a workflow run">New run</T>
+              </Button>
+            )}
+            {environmentId === null || editing ? null : (
               <Button size="sm" variant="outline" onClick={() => openDefinitions(null)}>
                 <FileCode2Icon />
                 <T context="workflow definition files">Definitions</T>
@@ -402,6 +440,13 @@ export function WorkflowsPage() {
               title={gt`No environment connected`}
               description={gt`Connect an environment to see its workflow runs.`}
             />
+          ) : board ? (
+            <WorkflowBoard
+              key={environmentId}
+              environmentId={environmentId}
+              onOpenRun={openRun}
+              onNewRun={() => setStartOpen(true)}
+            />
           ) : (
             <WorkflowRunsView
               key={environmentId}
@@ -452,6 +497,15 @@ export function WorkflowsPage() {
           </PreviewPanelShell>
         )}
       </div>
+      {environmentId === null ? null : (
+        <WorkflowStartDialog
+          environmentId={environmentId}
+          workflows={live.data?.workflows ?? []}
+          open={startOpen}
+          onOpenChange={setStartOpen}
+          onStarted={openRun}
+        />
+      )}
     </SidebarInset>
   );
 }

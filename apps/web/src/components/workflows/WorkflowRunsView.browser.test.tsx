@@ -102,6 +102,7 @@ vi.mock(import("../../state/server"), async (original) => {
       },
       resumeWorkflowRun: { ...actual.serverEnvironment.resumeWorkflowRun, permissionAtom },
       cancelWorkflowRun: { ...actual.serverEnvironment.cancelWorkflowRun, permissionAtom },
+      rerunWorkflowRun: { ...actual.serverEnvironment.rerunWorkflowRun, permissionAtom },
     },
   };
 });
@@ -129,7 +130,9 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   useAtomCommand: ((_command: unknown, options: { readonly label: string }) =>
     (value: { readonly input: unknown }) => {
       state.commands.push([options.label, value.input]);
-      return Promise.resolve({ _tag: "Success", value: undefined });
+      // A rerun answers with the run it started; the rest answer with nothing.
+      const answer = options.label === "workflow rerun" ? { runId: "rerun-1" } : undefined;
+      return Promise.resolve({ _tag: "Success", value: answer });
     }) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
@@ -528,6 +531,37 @@ describe("WorkflowRunsView", () => {
     await vi.waitFor(() =>
       expect(state.commands).toEqual([["workflow resume", { runId: "sync" }]]),
     );
+  });
+
+  it("runs a finished run again and opens the new one", async () => {
+    setup({
+      runs: [
+        run({
+          runId: "fix",
+          title: "#101 Wrong minutes",
+          status: "completed",
+          endedAt: at(12),
+        }),
+      ],
+      questions: [],
+    });
+    const select = vi.fn();
+    await using _desktop = await desktop();
+    await using screen = await render(page("fix", { select }));
+
+    await screen.getByRole("button", { name: "Run again" }).click();
+
+    await vi.waitFor(() => expect(state.commands).toEqual([["workflow rerun", { runId: "fix" }]]));
+    expect(select).toHaveBeenCalledWith("rerun-1");
+  });
+
+  it("offers no run again while a run is under way", async () => {
+    setup({ runs: [run({ runId: "busy", title: "Nightly sync" })], questions: [] });
+    await using _desktop = await desktop();
+    await using screen = await render(page("busy"));
+
+    await expect.element(screen.getByRole("button", { name: "Stop" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Run again" })).not.toBeInTheDocument();
   });
 
   it("draws a finished run as a flow, and shows the step that is picked", async () => {

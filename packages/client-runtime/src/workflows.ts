@@ -278,6 +278,39 @@ export function workflowRunLists(
   };
 }
 
+export type WorkflowBoardColumn = "queued" | "running" | "needs-you" | "done";
+
+/** The board's columns, left to right: how a piece of work moves from waiting to finished. */
+export const WORKFLOW_BOARD_COLUMNS: ReadonlyArray<WorkflowBoardColumn> = [
+  "queued",
+  "running",
+  "needs-you",
+  "done",
+];
+
+/**
+ * The runs as a board: whole pieces of work in the column they stand in, newest change first.
+ * Queued is a run waiting for a free place in a pool; Done keeps only the newest `doneLimit`, as
+ * the column is where finished work passes through, not an archive.
+ */
+export function workflowBoardColumns(
+  groups: WorkflowRunGroups,
+  doneLimit = 30,
+): Readonly<Record<WorkflowBoardColumn, ReadonlyArray<WorkflowRunNode>>> {
+  const lists = workflowRunLists(groups);
+  const queued = (node: WorkflowRunNode) =>
+    node.run.status === "waiting" && (node.run.detail ?? "").startsWith("queue ");
+  const done = groups.workflows
+    .flatMap((section) => section.finished)
+    .sort((left, right) => right.run.updatedAt.localeCompare(left.run.updatedAt));
+  return {
+    queued: lists.running.filter(queued),
+    running: lists.running.filter((node) => !queued(node)),
+    "needs-you": lists["needs-you"],
+    done: done.slice(0, doneLimit),
+  };
+}
+
 /** Whether a run is of this workflow or invoked one, so a workflow that only runs inside others is found. */
 export function workflowRunInvolves(node: WorkflowRunNode, workflow: string): boolean {
   return (

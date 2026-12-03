@@ -17,6 +17,7 @@ import {
   listedWorkflowRuns,
   readWorkflowQuestion,
   workflowAgentSummary,
+  workflowBoardColumns,
   isOwnWorkflowAnswer,
   workflowAnswer,
   workflowWithdrawal,
@@ -90,6 +91,45 @@ const question = (runId: string, request: unknown = { title: "Ship?" }): Workflo
   request: request as never,
   askedAt: at(1),
   thread: null,
+});
+
+describe("workflowBoardColumns", () => {
+  it("sorts whole pieces of work into queued, running, needs you and done", () => {
+    const groups = groupWorkflowRuns(
+      [{ name: "release", version: 1, triggers: [] }],
+      [
+        run("queued", { status: "waiting", detail: "queue deploy", updatedAt: at(3) }),
+        run("busy", { updatedAt: at(4) }),
+        run("sleeping", { status: "waiting", detail: "sleep 5m", updatedAt: at(2) }),
+        run("asks", { status: "waiting", detail: "approve" }),
+        run("paused", { status: "paused" }),
+        run("old", { status: "completed", endedAt: at(1), updatedAt: at(1) }),
+        run("new", { status: "cancelled", endedAt: at(5), updatedAt: at(5) }),
+        run("child", { status: "waiting", detail: "queue x", parentRunId: "busy" }),
+      ],
+      [question("asks")],
+    );
+    const columns = workflowBoardColumns(groups);
+    const ids = (column: keyof typeof columns) => columns[column].map((node) => node.run.runId);
+    expect(ids("queued")).toEqual(["queued"]);
+    expect(ids("running")).toEqual(["busy", "sleeping"]);
+    expect(ids("needs-you").toSorted()).toEqual(["asks", "paused"]);
+    expect(ids("done")).toEqual(["new", "old"]);
+  });
+
+  it("keeps only the newest finished runs", () => {
+    const groups = groupWorkflowRuns(
+      [],
+      [1, 2, 3].map((minute) =>
+        run(`r${minute}`, { status: "completed", endedAt: at(minute), updatedAt: at(minute) }),
+      ),
+      [],
+    );
+    expect(workflowBoardColumns(groups, 2).done.map((node) => node.run.runId)).toEqual([
+      "r3",
+      "r2",
+    ]);
+  });
 });
 
 describe("groupWorkflowRuns", () => {

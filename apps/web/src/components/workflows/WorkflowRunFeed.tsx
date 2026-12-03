@@ -25,6 +25,7 @@ import {
   CircleAlertIcon,
   HourglassIcon,
   MoonIcon,
+  RotateCwIcon,
   SquareIcon,
 } from "lucide-react";
 import { secondTick } from "@t3tools/client-runtime/clock";
@@ -256,6 +257,8 @@ export function WorkflowRunFeed({
   const canCancel = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
   const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, { label: "workflow resume" });
   const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun, { label: "workflow cancel" });
+  const canRerun = useAtomValue(serverEnvironment.rerunWorkflowRun.permissionAtom(environmentId));
+  const rerun = useAtomCommand(serverEnvironment.rerunWorkflowRun, { label: "workflow rerun" });
   const [busy, setBusy] = useState(false);
   const target = { environmentId, input: { runId: run.runId } };
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -288,6 +291,14 @@ export function WorkflowRunFeed({
     const result = await cancel(target);
     setBusy(false);
     reportFailure(gt`Could not cancel the run`, result);
+  };
+  const rerunRun = async () => {
+    if (busy) return;
+    setBusy(true);
+    const result = await rerun(target);
+    setBusy(false);
+    if (result._tag === "Success") return onSelect(result.value.runId);
+    reportFailure(gt`Could not run it again`, result);
   };
   const ended = run.endedAt !== null;
   const ranMs = ended
@@ -504,6 +515,18 @@ export function WorkflowRunFeed({
           <div className="flex items-center gap-2">
             <h2 className="min-w-0 flex-1 text-base font-semibold break-words">{run.title}</h2>
             <WorkflowStateWord node={node} />
+            {ended && run.parentRunId === null && !run.retired ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={busy || !canRerun}
+                title={gt`Start a new run with the same input`}
+                onClick={() => void rerunRun()}
+              >
+                <RotateCwIcon />
+                {gt`Run again`}
+              </Button>
+            ) : null}
             {ended ? null : (
               <Button
                 size="xs"
