@@ -76,7 +76,7 @@ name: ship
 description: Implement, review, then decide.
 title: "Ship: {{inputs.task}}"
 concurrency: 2 # optional
-project: "{{inputs.project}}" # the default: a project id or folder
+project: "{{inputs.project}}" # a project id or folder; default: the factory's, else this
 inputs:
   task: string # required text
   project: project # picked from the environment's projects in New run
@@ -105,6 +105,38 @@ steps:
 - Each worktree step works on a branch of its own, `factory/<run>-<step>`, and is told to commit what it changes there so later steps build on it. A step tried again, or resumed, goes on in the worktree its earlier try left on that branch.
 - Templates refer to `inputs.<name>`, `steps.<id>.output` (or one of its `returns` fields), `steps.<id>.branch`, a gate's `steps.<id>.choice` and `.reason`, and `run.id`. Each one is checked when the pipeline loads.
 - Quote text with a comma inside `{ … }`: `description: "The project, by id"`.
+
+**Pull request steps.** After a step that opens a pull request, a pipeline can wait on it and merge it:
+
+```yaml
+- id: publish
+  continue: implement
+  prompt: Push the branch and open a pull request. Reply with its URL.
+  returns: { url: string }
+- id: checks
+  pull_request: { url: "{{steps.publish.output.url}}", until: checks, require_passing: true }
+  timeout: 4 hours # optional; the run stops when it runs out
+- id: approve
+  gate: { title: "Checks pass on {{steps.checks.output.url}}. Merge?", choices: [Merge, Stop] }
+- id: merge
+  merge: { url: "{{steps.checks.output.url}}", method: squash } # merge, squash, rebase, fast-forward
+```
+
+- `until` is `checks` (no check still running, the default), `merged` or `closed`. The host is asked about once a minute, and nothing is held while it waits.
+- `require_passing: true` stops the run when a check failed. Later steps can use `steps.<id>.output.state`, `.checks`, `.mergeability` and `.url`.
+- `merge` merges once, even when the run is resumed. Put a gate before it to keep the last word.
+
+**A repository's own factory.** Keep agents and pipelines in the repository and load them from the workflows folder:
+
+```ts
+// ~/.t3/workflows/app.ts
+export default T3.factory("/Users/me/code/app/.t3/factory", {
+  project: "/Users/me/code/app",
+  prefix: "app",
+});
+```
+
+A relative folder is found from the workflows folder; `~` is not expanded. `project` is where its pipelines run when they name no `project:`, so their **New run** form does not ask for one. `prefix` comes before each pipeline's name (`app-ship`), so two factories' `ship` stay apart. A folder outside the workflows folder has no watch: a change there is picked up within about 15 seconds.
 
 ## CLI commands
 

@@ -6,7 +6,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { WORKFLOW_PROJECT_INPUT_FORMAT } from "@t3tools/contracts";
 
-import { stop, title, workflow, type WorkflowDefinition } from "../workflows/workflow.ts";
+import { pullRequests } from "../workflows/forgeApi.ts";
+import {
+  step as journaled,
+  stop,
+  title,
+  workflow,
+  type WorkflowDefinition,
+} from "../workflows/workflow.ts";
 import { agent, ask, type AgentThread } from "../workflows/workflowAgent.ts";
 import {
   specError,
@@ -56,7 +63,11 @@ const duration = (file: string, where: string, value: string | undefined) => {
 };
 
 /** Every template in the pipeline names something there at that point, or the file says which. */
-const checkReferences = (file: string, pipeline: PipelineSpec) => {
+/** What a pull request step gives its later steps, besides the rest of where the PR stands. */
+const PULL_REQUEST_FIELDS = ["state", "checks", "mergeability", "url"];
+
+/** Every template in the pipeline names something there at that point, or the file says which. */
+const checkReferences = (file: string, pipeline: PipelineSpec, project: string) => {
   const inputs = Object.keys(pipeline.inputs);
   const steps = new Map<string, { readonly fields: ReadonlyArray<string> | null }>();
   const gates: string[] = [];
@@ -67,13 +78,18 @@ const checkReferences = (file: string, pipeline: PipelineSpec) => {
       if (problem !== undefined) throw specError(file, `${where}: ${problem}`);
     }
   };
-  check("project", pipeline.project);
+  check("project", project);
   if (pipeline.title !== undefined) check("title", pipeline.title);
   for (const step of pipeline.steps) {
     const where = `step ${step.id}`;
     if (step.kind === "gate") {
       check(where, step.title);
       gates.push(step.id);
+      continue;
+    }
+    if (step.kind === "pull_request" || step.kind === "merge") {
+      check(where, step.url);
+      steps.set(step.id, { fields: step.kind === "merge" ? ["url"] : PULL_REQUEST_FIELDS });
       continue;
     }
     check(where, step.prompt);
@@ -114,6 +130,14 @@ const brief = (agentSpec: AgentSpec, prompt: string, branch: string | undefined)
         ]),
   ].join("\n");
 
+/** What a factory folder says for all its pipelines. */
+export interface FactoryOptions {
+  /** The project its pipelines run in when they name none: a repository's own factory. */
+  readonly project?: string;
+  /** Put before each pipeline's name, so two folders' `ship` stay apart. */
+  readonly prefix?: string;
+}
+
 /**
  * The workflow a pipeline describes, run by the agents named in it. `file` is where it was read
  * from, for what is said about it.
@@ -122,8 +146,11 @@ export function compilePipeline(
   file: string,
   pipeline: PipelineSpec,
   agents: ReadonlyMap<string, AgentSpec>,
+  options: FactoryOptions = {},
 ): WorkflowDefinition {
-  checkReferences(file, pipeline);
+  // A pipeline that names no project runs in its factory's, or in the one its run is given.
+  const project = pipeline.project ?? options.project ?? "{{inputs.project}}";
+  checkReferences(file, pipeline, project);
   for (const step of pipeline.steps) {
     if (step.kind === "agent" && !agents.has(step.agent)) {
       throw specError(
@@ -131,7 +158,7 @@ export function compilePipeline(
         `step ${step.id}: agent "${step.agent}" has no file agents/${step.agent}.md.`,
       );
     }
-    duration(file, `step ${step.id}`, step.timeout);
+    if (step.kind !== "merge") duration(file, `step ${step.id}`, step.timeout);
     if (step.kind === "agent")
       duration(file, `agent ${step.agent}`, agents.get(step.agent)?.timeout);
   }
@@ -147,7 +174,7 @@ export function compilePipeline(
   );
 
   return workflow(
-    pipeline.name,
+    options.prefix === undefined ? pipeline.name : `${options.prefix}-${pipeline.name}`,
     {
       version: pipeline.version,
       payload: payload as unknown as Schema.Codec<Record<string, unknown>, Record<string, unknown>>,
@@ -178,8 +205,47 @@ export function compilePipeline(
           }
           continue;
         }
+        if (step.kind === "pull_request") {
+          const standing = yield* pullRequests.wait(
+            step.id,
+            { project: render(project), url: render(step.url).trim() },
+            {
+              until: step.until,
+              ...(step.timeout === undefined ? {} : { timeout: step.timeout as Duration.Input }),
+            },
+          );
+          if (Option.isNone(standing)) {
+            return yield* stop(`${step.id}: the pull request did not get there in time`);
+          }
+          steps[step.id] = { output: standing.value };
+          last = standing.value;
+          const checks = standing.value.checks;
+          if (step.requirePassing && checks !== "passing" && checks !== "none") {
+            return yield* stop(`${step.id}: its checks are ${checks}`);
+          }
+          continue;
+        }
+        if (step.kind === "merge") {
+          const url = render(step.url).trim();
+          const address = { project: render(project), url };
+          yield* journaled(
+            step.id,
+            { returns: Schema.Struct({ url: Schema.String }) },
+            Effect.as(
+              pullRequests.act(
+                address,
+                "merge",
+                step.method === undefined ? undefined : { mergeMethod: step.method },
+              ),
+              { url },
+            ),
+          );
+          steps[step.id] = { output: { url } };
+          last = { merged: url };
+          continue;
+        }
         const result = yield* runAgentStep(step, agents.get(step.agent)!, {
-          project: render(pipeline.project),
+          project: render(project),
           render,
           thread: step.continues === undefined ? undefined : threads.get(step.continues),
           branch:

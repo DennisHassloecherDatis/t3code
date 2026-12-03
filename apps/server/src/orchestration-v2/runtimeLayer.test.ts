@@ -3,6 +3,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
 import { settleTurn } from "../workflows/workflowAgent.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
@@ -12897,6 +12898,7 @@ it.layer(
                     Layer.mock(PeerLinks.PeerLinks)({}),
                     Layer.mock(PeerMcpClient.PeerMcpClient)({}),
                     Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+                    Layer.mock(GitVcsDriver.GitVcsDriver)({}),
                     Layer.mock(ServerEnvironment.ServerEnvironment)({
                       getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-deadline")),
                     }),

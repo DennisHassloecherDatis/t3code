@@ -53,15 +53,41 @@ export interface GateStepSpec {
   readonly timeout?: string;
 }
 
-export type StepSpec = AgentStepSpec | GateStepSpec;
+/** Waits on a pull request: until its checks are done, or until it is merged or closed. */
+export interface PullRequestStepSpec {
+  readonly kind: "pull_request";
+  readonly id: string;
+  /** The pull request's URL, as a template. */
+  readonly url: string;
+  readonly until: (typeof PULL_REQUEST_WAITS)[number];
+  /** End the run unless its checks pass, or pass with none listed. */
+  readonly requirePassing: boolean;
+  readonly timeout?: string;
+}
+
+/** Merges a pull request. */
+export interface MergeStepSpec {
+  readonly kind: "merge";
+  readonly id: string;
+  readonly url: string;
+  readonly method?: (typeof MERGE_METHODS)[number];
+}
+
+export type StepSpec = AgentStepSpec | GateStepSpec | PullRequestStepSpec | MergeStepSpec;
+
+const PULL_REQUEST_WAITS = ["checks", "merged", "closed"] as const;
+const MERGE_METHODS = ["merge", "squash", "rebase", "fast-forward"] as const;
 
 export interface PipelineSpec {
   readonly name: string;
   readonly version: number;
   readonly description?: string;
   readonly concurrency?: number;
-  /** The project new threads start in: its id or folder, as a template. */
-  readonly project: string;
+  /**
+   * The project new threads start in: its id or folder, as a template. Absent when the pipeline
+   * does not say, so a factory can name its repository's project for it.
+   */
+  readonly project?: string;
   readonly title?: string;
   readonly inputs: Readonly<Record<string, InputSpec>>;
   readonly steps: ReadonlyArray<StepSpec>;
@@ -286,6 +312,35 @@ const readStep = (
   const stepId = reader.name("id") ?? reader.fail("id is missing.");
   if (earlier.some((step) => step.id === stepId)) reader.fail("id is used by an earlier step.");
   const timeout = reader.text("timeout");
+  if ("pull_request" in raw) {
+    reader.only(["id", "pull_request", "timeout"]);
+    const pull = reader.nested("pull_request")!;
+    pull.only(["url", "until", "require_passing"]);
+    const requirePassing = pull.fields.require_passing;
+    if (requirePassing !== undefined && typeof requirePassing !== "boolean") {
+      pull.fail("require_passing must be true or false.");
+    }
+    return {
+      kind: "pull_request",
+      id: stepId,
+      url: pull.requiredText("url"),
+      until: pull.oneOf("until", PULL_REQUEST_WAITS) ?? "checks",
+      requirePassing: requirePassing === true,
+      ...(timeout === undefined ? {} : { timeout }),
+    };
+  }
+  if ("merge" in raw) {
+    reader.only(["id", "merge"]);
+    const merge = reader.nested("merge")!;
+    merge.only(["url", "method"]);
+    const method = merge.oneOf("method", MERGE_METHODS);
+    return {
+      kind: "merge",
+      id: stepId,
+      url: merge.requiredText("url"),
+      ...(method === undefined ? {} : { method }),
+    };
+  }
   if ("gate" in raw) {
     reader.only(["id", "gate", "timeout"]);
     const gate = reader.nested("gate")!;
@@ -377,13 +432,14 @@ export function readPipeline(
       : reader.fail("steps must be a list with at least one step.");
   const read: StepSpec[] = [];
   for (const [index, step] of steps.entries()) read.push(readStep(file, step, index, read, agents));
+  const projectTemplate = reader.text("project");
   const description = reader.text("description");
   const concurrency = reader.positiveInteger("concurrency");
   const title = reader.text("title");
   return {
     name,
     version,
-    project: reader.text("project") ?? "{{inputs.project}}",
+    ...(projectTemplate === undefined ? {} : { project: projectTemplate }),
     inputs: Object.fromEntries(
       Object.entries(inputs?.fields ?? {}).map(([key, value]) => {
         if (!NAME.test(key) && !/^[a-z][a-z0-9_]*$/.test(key)) {

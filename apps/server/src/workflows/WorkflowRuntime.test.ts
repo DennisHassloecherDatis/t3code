@@ -1165,6 +1165,45 @@ it.effect("a pipeline added to a factory's folder is run without a restart", () 
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect(
+  "a repository's own factory loads under its prefix and is looked at again on a timer",
+  () =>
+    Effect.gen(function* () {
+      // No watch event ever comes: the folder is outside the workflows folder.
+      const { fileSystem, at, runtime } = yield* setup((fileSystem) => ({
+        ...fileSystem,
+        watch: () => Stream.never,
+      }));
+      const repo = at("../repo/.t3/factory");
+      yield* fileSystem.makeDirectory(`${repo}/agents`, { recursive: true });
+      yield* fileSystem.makeDirectory(`${repo}/pipelines`, { recursive: true });
+      yield* fileSystem.writeFileString(`${repo}/agents/helper.md`, "You help.\n");
+      yield* fileSystem.writeFileString(
+        `${repo}/pipelines/ship.yaml`,
+        "name: ship\nsteps:\n  - id: a\n    agent: helper\n    prompt: Help.\n",
+      );
+      yield* fileSystem.writeFileString(
+        at("repo.ts"),
+        `export default T3.factory(${JSON.stringify(repo)}, { project: "repo", prefix: "repo" });\n`,
+      );
+      const names = Effect.flatMap(Workflows.Workflows, (workflows) =>
+        Effect.map(Stream.runHead(Workflows.wholeLists(workflows.watch)), (frame) =>
+          Option.getOrThrow(frame).workflows.map((workflow) => workflow.name),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        assert.include(yield* names, "repo-ship");
+        yield* fileSystem.writeFileString(
+          `${repo}/pipelines/land.yaml`,
+          "name: land\nsteps:\n  - id: a\n    agent: helper\n    prompt: Land.\n",
+        );
+        yield* Effect.gen(function* () {
+          while (!(yield* names).includes("repo-land")) yield* TestClock.adjust("5 seconds");
+        });
+      }).pipe(Effect.provide(runtime), Effect.scoped);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("the starter factory is added where missing, loads, and never overwrites an edit", () =>
   Effect.gen(function* () {
     const { fileSystem, at, runtime } = yield* setup();

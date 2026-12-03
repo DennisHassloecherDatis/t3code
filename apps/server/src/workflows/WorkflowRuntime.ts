@@ -34,6 +34,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { loadFactory } from "../factory/factory.ts";
+import type { FactoryOptions } from "../factory/factoryCompile.ts";
 import { FACTORY_ENTRY, FACTORY_ENTRY_SOURCE, FACTORY_STARTER } from "../factory/factoryStarter.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
@@ -180,19 +181,21 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
     return definition;
   }) as typeof api.workflow;
   // A factory's agents and pipelines are files the load reads, so a change to one loads it again.
-  const factory = ((folder?: string) => {
+  // A folder outside the workflows folder, such as a repository's own `.t3/factory`, is
+  // looked at again on a timer, since no watch reaches it.
+  const factory = ((folder?: string, options?: FactoryOptions) => {
     const current = evaluating.getStore();
     if (current === undefined || !current.open) {
       throw new Error(
         "T3.factory was called after its file finished loading. Call it at the top of the file.",
       );
     }
-    const loaded = loadFactory(current.directory, folder ?? "factory");
+    const loaded = loadFactory(current.directory, folder ?? "factory", options);
     const read = current.load === undefined ? undefined : importsOf.get(current.load);
     for (const file of loaded.read) read?.add(file);
     current.registered.push(...loaded.definitions);
     return loaded.definitions;
-  }) as (folder?: string) => ReadonlyArray<WorkflowDefinition>;
+  }) as (folder?: string, options?: FactoryOptions) => ReadonlyArray<WorkflowDefinition>;
   Object.assign(globalThis, {
     T3: { ...t3, workflow, factory },
     Effect: effect,
@@ -687,9 +690,16 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     Effect.forkIn(outer),
   );
 
+  // A file read from outside the folder has no watch: a factory kept in a repository.
+  const readsOutside = () =>
+    [...helpers.values()].some((files) =>
+      files.some((file) => path.relative(directory, file).startsWith("..")),
+    );
   yield* Effect.sleep(HELD_RETRY).pipe(
     Effect.andThen(
-      Effect.suspend(() => (held.size > 0 ? lock.withPermits(1)(reload()) : Effect.void)),
+      Effect.suspend(() =>
+        held.size > 0 || readsOutside() ? lock.withPermits(1)(reload()) : Effect.void,
+      ),
     ),
     Effect.catchCause((cause) =>
       Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),

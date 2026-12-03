@@ -6,7 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import type { WorkflowDefinition } from "../workflows/workflow.ts";
-import { compilePipeline } from "./factoryCompile.ts";
+import { compilePipeline, type FactoryOptions } from "./factoryCompile.ts";
 import { specError, readAgent, readPipeline, type AgentSpec } from "./factorySpec.ts";
 
 const AGENT_FILE = /^([^.][^/]*)\.md$/;
@@ -30,7 +30,11 @@ const listing = (folder: string): ReadonlyArray<string> => {
  * The workflows of the factory in `folder`, relative to `from`. A file that does not fit fails the
  * whole load, naming it.
  */
-export function loadFactory(from: string, folder: string): LoadedFactory {
+export function loadFactory(
+  from: string,
+  folder: string,
+  options: FactoryOptions = {},
+): LoadedFactory {
   folder = NodePath.resolve(from, folder);
   const agentsFolder = NodePath.join(folder, "agents");
   const pipelinesFolder = NodePath.join(folder, "pipelines");
@@ -61,7 +65,7 @@ export function loadFactory(from: string, folder: string): LoadedFactory {
       throw specError(where, `the name "${pipeline.name}" is taken by ${other}.`);
     }
     named.set(pipeline.name, where);
-    definitions.push(compilePipeline(where, pipeline, agents));
+    definitions.push(compilePipeline(where, pipeline, agents, options));
   }
   return { definitions, read };
 }

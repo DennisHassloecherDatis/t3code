@@ -58,7 +58,6 @@ describe("readPipeline", () => {
       name: "ship",
       version: 1,
       concurrency: 2,
-      project: "{{inputs.project}}",
       inputs: {
         task: { type: "string", required: true },
         base: { type: "string", required: false, default: "main" },
@@ -132,6 +131,49 @@ describe("readPipeline", () => {
     expect(problem(() => readPipeline("p.yaml", "name: [unclosed"))).toContain(
       "p.yaml: not valid YAML",
     );
+  });
+});
+
+describe("pull request and merge steps", () => {
+  const prPipeline = `
+name: land
+inputs: { url: string }
+steps:
+  - id: checks
+    pull_request: { url: "{{inputs.url}}", require_passing: true }
+    timeout: 2 hours
+  - id: merge
+    merge: { url: "{{steps.checks.output.url}}", method: squash }
+`;
+
+  it("reads a wait on a pull request and a merge", () => {
+    expect(readPipeline("p.yaml", prPipeline).steps).toEqual([
+      {
+        kind: "pull_request",
+        id: "checks",
+        url: "{{inputs.url}}",
+        until: "checks",
+        requirePassing: true,
+        timeout: "2 hours",
+      },
+      { kind: "merge", id: "merge", url: "{{steps.checks.output.url}}", method: "squash" },
+    ]);
+  });
+
+  it("says what does not fit", () => {
+    expect(
+      problem(() =>
+        readPipeline(
+          "p.yaml",
+          "name: x\nsteps:\n  - id: a\n    pull_request: { url: u, until: soon }",
+        ),
+      ),
+    ).toContain('until "soon" must be one of');
+    expect(
+      problem(() =>
+        readPipeline("p.yaml", "name: x\nsteps:\n  - id: a\n    merge: { method: squash }"),
+      ),
+    ).toContain("url");
   });
 });
 
@@ -248,6 +290,37 @@ describe("compilePipeline", () => {
       properties: { project: { type: "string", format: "t3-project" } },
       required: ["project"],
     });
+  });
+
+  it("lets later steps name what a pull request step found, and nothing else", () => {
+    const compile = (url: string) =>
+      problem(() =>
+        compilePipeline(
+          "p.yaml",
+          readPipeline(
+            "p.yaml",
+            `name: land\nproject: p\nsteps:\n  - id: c\n    pull_request: { url: u }\n  - id: m\n    merge: { url: "${url}" }`,
+          ),
+          agents,
+        ),
+      );
+    expect(compile("{{steps.c.output.url}}")).toBeUndefined();
+    expect(compile("{{steps.c.output.nope}}")).toContain("{{steps.c.output.nope}}");
+  });
+
+  it("runs a pipeline that names no project in its factory's, under the factory's prefix", () => {
+    const read = readPipeline(
+      "p.yaml",
+      "name: ship\nsteps:\n  - id: a\n    agent: implementer\n    prompt: x",
+    );
+    expect(read.project).toBeUndefined();
+    const definition = compilePipeline("p.yaml", read, agents, { project: "app", prefix: "app" });
+    expect(definition.name).toBe("app-ship");
+    expect(jsonSchemaOf(definition.payload)).not.toHaveProperty("properties.project");
+    // Without a factory project, the run is given one.
+    expect(problem(() => compilePipeline("p.yaml", read, agents))).toBe(
+      "p.yaml: project: {{inputs.project}}: there is no input project.",
+    );
   });
 
   it("names a step's branch after the run and the step", () => {
