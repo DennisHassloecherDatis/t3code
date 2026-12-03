@@ -362,6 +362,75 @@ export const WorkflowAnswerInput = Schema.Struct({
 
 export const WorkflowRunResumeInput = Schema.Struct({ runId: Schema.String });
 
+/** One thing that starts runs of a workflow by itself. */
+export const WorkflowAutomationTrigger = Schema.Struct({
+  kind: Schema.Literals(["schedule", "webhook", "issues", "pullRequests"]),
+  /** In words, as `WorkflowSummary.triggers` says it. */
+  text: Schema.String,
+  /** When a schedule is next due; null for other kinds, or before its first look. */
+  nextAt: Schema.NullOr(Schema.String),
+  /** A webhook's address: `path` holds its secret, `url` is its public one through T3 Connect. */
+  hook: Schema.optional(Schema.Struct({ path: Schema.String, url: Schema.NullOr(Schema.String) })),
+});
+export type WorkflowAutomationTrigger = typeof WorkflowAutomationTrigger.Type;
+
+/** A workflow that starts by itself, and whether that is paused. */
+export const WorkflowAutomation = Schema.Struct({
+  workflow: Schema.String,
+  triggers: Schema.Array(WorkflowAutomationTrigger),
+  /** When its triggers were paused; null while they fire. Runs started by hand still start. */
+  pausedAt: Schema.NullOr(Schema.String),
+});
+export type WorkflowAutomation = typeof WorkflowAutomation.Type;
+
+export const WorkflowAutomationsInput = Schema.Struct({});
+export const WorkflowAutomations = Schema.Struct({
+  automations: Schema.Array(WorkflowAutomation),
+});
+export type WorkflowAutomations = typeof WorkflowAutomations.Type;
+
+/** Pause or go on with a workflow's triggers. What falls due while paused is not made up later. */
+export const WorkflowAutomationPauseInput = Schema.Struct({
+  workflow: Schema.String,
+  paused: Schema.Boolean,
+});
+
+export const WorkflowStatsInput = Schema.Struct({
+  /** Only runs started at or after this ISO time. */
+  since: Schema.String,
+});
+
+/** How one workflow's runs went. Skipped runs are left out. */
+export const WorkflowStatsByWorkflow = Schema.Struct({
+  workflow: Schema.String,
+  runs: Schema.Number,
+  /** Not ended yet: running, waiting or paused. */
+  active: Schema.Number,
+  completed: Schema.Number,
+  stopped: Schema.Number,
+  cancelled: Schema.Number,
+  /** How long ended runs took, start to end. Null with none ended. */
+  durationMedianMs: Schema.NullOr(Schema.Number),
+  durationP90Ms: Schema.NullOr(Schema.Number),
+  /** Runs that touched a pull request, and those whose pull request is merged. */
+  pullRequests: Schema.Number,
+  merged: Schema.Number,
+});
+export type WorkflowStatsByWorkflow = typeof WorkflowStatsByWorkflow.Type;
+
+export const WorkflowStats = Schema.Struct({
+  since: Schema.String,
+  workflows: Schema.Array(WorkflowStatsByWorkflow),
+  /** Questions runs asked a person: how many are open, and how long answered ones waited. */
+  questions: Schema.Struct({
+    open: Schema.Number,
+    oldestOpenAt: Schema.NullOr(Schema.String),
+    answered: Schema.Number,
+    waitMedianMs: Schema.NullOr(Schema.Number),
+  }),
+});
+export type WorkflowStats = typeof WorkflowStats.Type;
+
 export const WorkflowRunCancelInput = Schema.Struct({
   runId: Schema.String,
   reason: Schema.optional(Schema.String),

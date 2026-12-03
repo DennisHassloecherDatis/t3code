@@ -141,6 +141,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.workflowsCounts]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsGet]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsAbout]: AuthOrchestrationReadScope,
+  [WS_METHODS.workflowsStats]: AuthOrchestrationReadScope,
+  // Each hook's URL holds its secret, and posting to it starts a run.
+  [WS_METHODS.workflowsAutomations]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowsGetDefinition]: AuthFilesystemReadScope,
   [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,

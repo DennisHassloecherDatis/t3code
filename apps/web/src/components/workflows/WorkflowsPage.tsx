@@ -3,7 +3,14 @@ import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { FileCode2Icon, KanbanSquareIcon, ListIcon, PlusIcon } from "lucide-react";
+import {
+  BarChart3Icon,
+  FileCode2Icon,
+  KanbanSquareIcon,
+  ListIcon,
+  PlusIcon,
+  ZapIcon,
+} from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -53,7 +60,9 @@ import {
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { getWorkflowsShortcutContext, WorkflowRunsView, WorkflowsEmpty } from "./WorkflowRunsView";
 import WorkflowPane from "./WorkflowPane";
+import { WorkflowAutomations } from "./WorkflowAutomations";
 import { WorkflowBoard } from "./WorkflowBoard";
+import { WorkflowDashboard } from "./WorkflowDashboard";
 import { WorkflowStartDialog } from "./WorkflowStartDialog";
 import {
   activeWorkflowPaneTab,
@@ -69,8 +78,11 @@ const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor")
 export interface WorkflowsSearch extends WorkflowPaneState {
   readonly env?: string | undefined;
   readonly run?: string | undefined;
-  /** Show the runs as a board of columns instead of a list beside the open run. */
-  readonly view?: "board" | undefined;
+  /**
+   * Show the runs as a board of columns instead of a list beside the open run, or instead of the
+   * runs, what starts them by itself or how they went.
+   */
+  readonly view?: "board" | "automations" | "dashboard" | undefined;
   /** Show the definition files instead of the runs: all of them, or `file` in the editor. */
   readonly definitions?: boolean;
   readonly file?: string | undefined;
@@ -119,8 +131,13 @@ export function WorkflowsPage() {
   const run = search.run === undefined ? {} : { run: search.run };
   const editing = search.definitions === true || search.file !== undefined;
   // The board is a way of looking at the runs; opening one leaves it for the run's feed.
-  const board = search.view === "board" && !editing;
+  const view = editing ? undefined : search.view;
   const [startOpen, setStartOpen] = useState(false);
+  const [startWorkflow, setStartWorkflow] = useState<string | null>(null);
+  const openStart = (workflow: string | null) => {
+    setStartWorkflow(workflow);
+    setStartOpen(true);
+  };
   const live = useEnvironmentQuery(
     environmentId === null || editing
       ? null
@@ -342,10 +359,11 @@ export function WorkflowsPage() {
               <ToggleGroup
                 aria-label={gt`How to show the runs`}
                 size="sm"
-                value={[board ? "board" : "list"]}
+                value={[view ?? "list"]}
                 onValueChange={(next) => {
-                  if (next[0] === "board") select({ ...env, view: "board" });
-                  else if (next[0] === "list") select({ ...env });
+                  if (next[0] === "board" || next[0] === "automations" || next[0] === "dashboard") {
+                    select({ ...env, view: next[0] });
+                  } else if (next[0] === "list") select({ ...env });
                 }}
               >
                 <Toggle value="list" aria-label={gt`List`} title={gt`List`}>
@@ -354,10 +372,16 @@ export function WorkflowsPage() {
                 <Toggle value="board" aria-label={gt`Board`} title={gt`Board`}>
                   <KanbanSquareIcon />
                 </Toggle>
+                <Toggle value="automations" aria-label={gt`Automations`} title={gt`Automations`}>
+                  <ZapIcon />
+                </Toggle>
+                <Toggle value="dashboard" aria-label={gt`Dashboard`} title={gt`Dashboard`}>
+                  <BarChart3Icon />
+                </Toggle>
               </ToggleGroup>
             )}
             {environmentId === null || editing ? null : (
-              <Button size="sm" onClick={() => setStartOpen(true)}>
+              <Button size="sm" onClick={() => openStart(null)}>
                 <PlusIcon />
                 <T context="button: start a workflow run">New run</T>
               </Button>
@@ -440,13 +464,23 @@ export function WorkflowsPage() {
               title={gt`No environment connected`}
               description={gt`Connect an environment to see its workflow runs.`}
             />
-          ) : board ? (
+          ) : view === "board" ? (
             <WorkflowBoard
               key={environmentId}
               environmentId={environmentId}
               onOpenRun={openRun}
-              onNewRun={() => setStartOpen(true)}
+              onNewRun={() => openStart(null)}
             />
+          ) : view === "automations" ? (
+            <WorkflowAutomations
+              key={environmentId}
+              environmentId={environmentId}
+              workflows={live.data?.workflows ?? []}
+              onRunNow={openStart}
+              onStarted={openRun}
+            />
+          ) : view === "dashboard" ? (
+            <WorkflowDashboard key={environmentId} environmentId={environmentId} />
           ) : (
             <WorkflowRunsView
               key={environmentId}
@@ -501,6 +535,7 @@ export function WorkflowsPage() {
         <WorkflowStartDialog
           environmentId={environmentId}
           workflows={live.data?.workflows ?? []}
+          initialWorkflow={startWorkflow}
           open={startOpen}
           onOpenChange={setStartOpen}
           onStarted={openRun}

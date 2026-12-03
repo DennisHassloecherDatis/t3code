@@ -766,6 +766,13 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     questions: Effect.flatMap(current, (live) => live.questions),
     unfinished: Effect.flatMap(current, (live) => live.unfinished),
     hooks: Effect.flatMap(current, (live) => live.hooks),
+    automations: Effect.flatMap(current, (live) => live.automations),
+    setPaused: Effect.fn("Workflows.setPaused")(function* (...input) {
+      return yield* (yield* current).setPaused(...input);
+    }),
+    stats: Effect.fn("Workflows.stats")(function* (...input) {
+      return yield* (yield* current).stats(...input);
+    }),
     deliver: Effect.fn("Workflows.deliver")(function* (...input) {
       return yield* (yield* current).deliver(...input);
     }),
@@ -1058,6 +1065,13 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     questions: Effect.flatMap(current, (service) => service.questions),
     unfinished: Effect.flatMap(current, (service) => service.unfinished),
     hooks: Effect.flatMap(current, (service) => service.hooks),
+    automations: Effect.flatMap(current, (service) => service.automations),
+    setPaused: Effect.fn("Workflows.setPaused")(function* (...input) {
+      return yield* (yield* current).setPaused(...input);
+    }),
+    stats: Effect.fn("Workflows.stats")(function* (...input) {
+      return yield* (yield* current).stats(...input);
+    }),
     deliver: Effect.fn("Workflows.deliver")(function* (...input) {
       return yield* (yield* current).deliver(...input);
     }),

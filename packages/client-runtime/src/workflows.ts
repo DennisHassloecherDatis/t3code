@@ -101,6 +101,15 @@ export function workflowRunRefreshKey(
   return run === undefined || run.endedAt === null ? snapshot : run.updatedAt;
 }
 
+/** Moves when a run starts or ends or a question opens or closes, which is what counts change on. */
+export function workflowActivityKey(
+  snapshot: WorkflowRunsSnapshot | undefined,
+): string | undefined {
+  if (snapshot === undefined) return undefined;
+  const ended = snapshot.runs.filter((run) => run.endedAt !== null).length;
+  return `${snapshot.runs[0]?.runId ?? ""}|${snapshot.runs.length}|${ended}|${snapshot.questions.length}`;
+}
+
 export interface WorkflowRunNode {
   readonly run: WorkflowRun;
   /** The runs it invoked, in the order they started. */

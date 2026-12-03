@@ -50,6 +50,13 @@ describe("workflows route search", () => {
     expect(search?.run).toBeUndefined();
   });
 
+  it("keeps a known view and drops any other", () => {
+    for (const view of ["board", "automations", "dashboard"]) {
+      expect(matchedSearch(`/workflows?view=${view}`)?.view).toBe(view);
+    }
+    expect(matchedSearch("/workflows?view=nope")?.view).toBeUndefined();
+  });
+
   it("keeps a long workflow file name whole instead of naming a shorter file", () => {
     const short = `${"a".repeat(197)}.ts`;
     const long = `${short}.ts`;

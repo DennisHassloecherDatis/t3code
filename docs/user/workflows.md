@@ -178,6 +178,8 @@ t3 workflow store set <key> '<json>'
 - **Webhooks**: Run `t3 workflow hooks` to get each hook's secret path (prepend your server URL). Deduplicates retries by delivery header (e.g. `X-GitHub-Delivery`), rejects bodies >1 MiB, and rate-limits to 60 runs/min (`429`). Blocked if managed policy disables webhooks.
 - **Issues & PRs**: Triggers automatically on new issues or PRs via **Settings → Source control & issues** (polled ~every minute; only items opened after the workflow first loads).
 
+The **Automations** view of the Workflows page lists every workflow with triggers, when each schedule fires next, and each webhook's URL to copy. **Pause** stops a workflow from starting by itself: schedules and issue/PR triggers skip what falls due while paused, and its webhooks answer `404`. **Resume** goes on from that moment; nothing missed is made up. **Run now** starts a run by hand, paused or not. The **Dashboard** view shows how runs went over the last 7, 30, or 90 days: success rate, median and p90 run time, how many runs with a pull request got it merged, and questions waiting on you.
+
 ## Follow runs, agent threads, and failures
 
 Open **Open workflows** from the command palette (web/desktop) to filter **Needs you**, **Running**, or **All**, inspect agent threads, answer questions, resume, or cancel runs.

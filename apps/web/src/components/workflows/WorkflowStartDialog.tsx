@@ -38,12 +38,15 @@ import {
 export function WorkflowStartDialog({
   environmentId,
   workflows,
+  initialWorkflow = null,
   open,
   onOpenChange,
   onStarted,
 }: {
   readonly environmentId: EnvironmentId;
   readonly workflows: ReadonlyArray<WorkflowSummary>;
+  /** The workflow picked when it opens; the first one when null or not listed. */
+  readonly initialWorkflow?: string | null;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onStarted: (runId: string) => void;
@@ -65,6 +68,7 @@ export function WorkflowStartDialog({
           <WorkflowStartForm
             environmentId={environmentId}
             workflows={workflows}
+            initialWorkflow={initialWorkflow}
             onCancel={() => onOpenChange(false)}
             onStarted={(runId) => {
               onOpenChange(false);
@@ -80,17 +84,23 @@ export function WorkflowStartDialog({
 function WorkflowStartForm({
   environmentId,
   workflows,
+  initialWorkflow,
   onCancel,
   onStarted,
 }: {
   readonly environmentId: EnvironmentId;
   readonly workflows: ReadonlyArray<WorkflowSummary>;
+  readonly initialWorkflow: string | null;
   readonly onCancel: () => void;
   readonly onStarted: (runId: string) => void;
 }) {
   const gt = useGT();
   const formId = useId();
-  const [name, setName] = useState(workflows[0]?.name ?? "");
+  const [name, setName] = useState(
+    workflows.find((workflow) => workflow.name === initialWorkflow)?.name ??
+      workflows[0]?.name ??
+      "",
+  );
   const picked = workflows.find((workflow) => workflow.name === name) ?? null;
   const fields = picked === null ? null : readWorkflowStartFields(picked.payloadSchema);
   const [values, setValues] = useState<WorkflowStartValues>(() =>

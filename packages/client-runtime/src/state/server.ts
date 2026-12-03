@@ -57,7 +57,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
-import { workflowRunRefreshKey } from "../workflows.ts";
+import { workflowActivityKey, workflowRunRefreshKey } from "../workflows.ts";
 import {
   currentSession,
   isRpcClientError,
@@ -1760,6 +1760,23 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:workflows:about",
       tag: WS_METHODS.workflowsAbout,
     }),
+    // A trigger that fires starts a run, which moves its next time.
+    workflowAutomations: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:workflows:automations",
+      tag: WS_METHODS.workflowsAutomations,
+      refreshTrigger: ({ environmentId }) => {
+        const snapshot = liveWorkflowSnapshot(environmentId);
+        return Atom.make((get) => workflowActivityKey(snapshot(get)));
+      },
+    }),
+    workflowStats: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:workflows:stats",
+      tag: WS_METHODS.workflowsStats,
+      refreshTrigger: ({ environmentId }) => {
+        const snapshot = liveWorkflowSnapshot(environmentId);
+        return Atom.make((get) => workflowActivityKey(snapshot(get)));
+      },
+    }),
     // Read again whenever the server loads the files or finds them wrong, which `revision` says.
     workflowDefinition: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:workflows:definition",
@@ -2111,6 +2128,10 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.workflowsSaveDefinition,
       scheduler: workflowDefinitionScheduler,
       concurrency: workflowDefinitionConcurrency,
+    }),
+    setWorkflowPaused: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:set-paused",
+      tag: WS_METHODS.workflowsSetPaused,
     }),
     addFactoryStarter: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:add-factory-starter",

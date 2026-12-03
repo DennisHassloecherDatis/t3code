@@ -440,6 +440,9 @@ import {
 } from "./settings.ts";
 import {
   WorkflowAnswerInput,
+  WorkflowAutomationPauseInput,
+  WorkflowAutomations,
+  WorkflowAutomationsInput,
   WorkflowRequestError,
   WorkflowDefinitionChangeResult,
   WorkflowDefinitionDeleteInput,
@@ -459,6 +462,8 @@ import {
   WorkflowCounts,
   WorkflowRunsUpdate,
   WorkflowRunsSubscribeInput,
+  WorkflowStats,
+  WorkflowStatsInput,
 } from "./workflow.ts";
 import {
   ScheduledTaskDeleteInput,
@@ -675,6 +680,9 @@ export const WS_METHODS = {
   workflowsRerun: "workflows.rerun",
   workflowsResume: "workflows.resume",
   workflowsCancel: "workflows.cancel",
+  workflowsAutomations: "workflows.automations",
+  workflowsSetPaused: "workflows.setPaused",
+  workflowsStats: "workflows.stats",
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsAddFactoryStarter: "workflows.addFactoryStarter",
@@ -2512,6 +2520,23 @@ const WsWorkflowsCancelRpc = Rpc.make(WS_METHODS.workflowsCancel, {
   error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsWorkflowsAutomationsRpc = Rpc.make(WS_METHODS.workflowsAutomations, {
+  payload: WorkflowAutomationsInput,
+  success: WorkflowAutomations,
+  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowsSetPausedRpc = Rpc.make(WS_METHODS.workflowsSetPaused, {
+  payload: WorkflowAutomationPauseInput,
+  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkflowsStatsRpc = Rpc.make(WS_METHODS.workflowsStats, {
+  payload: WorkflowStatsInput,
+  success: WorkflowStats,
+  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkflowsGetDefinitionRpc = Rpc.make(WS_METHODS.workflowsGetDefinition, {
   payload: WorkflowDefinitionGetInput,
   success: WorkflowDefinitionFiles,
@@ -2726,6 +2751,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsRerunRpc,
   WsWorkflowsResumeRpc,
   WsWorkflowsCancelRpc,
+  WsWorkflowsAutomationsRpc,
+  WsWorkflowsSetPausedRpc,
+  WsWorkflowsStatsRpc,
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsAddFactoryStarterRpc,

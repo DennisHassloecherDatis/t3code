@@ -2506,6 +2506,37 @@ export const layerWsRpc = (
           workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsCancel]: (input) =>
           workflows.cancel(input.runId, input.reason).pipe(Effect.mapError(toWorkflowRequestError)),
+        [WS_METHODS.workflowsAutomations]: Effect.fn("ws.workflowsAutomations")(function* (_input) {
+          const automations = yield* workflows.automations;
+          const origin = yield* yield* ScheduledTasks.ScheduledTaskWebhookOrigin;
+          const base = origin.relayHookBaseUrl;
+          return {
+            automations: automations.map((automation) => ({
+              workflow: automation.workflow,
+              pausedAt: automation.pausedAt,
+              triggers: automation.triggers.map(({ path, ...trigger }) => ({
+                ...trigger,
+                ...(path === undefined
+                  ? {}
+                  : {
+                      hook: {
+                        path,
+                        url:
+                          base === null
+                            ? null
+                            : `${base}${path.slice(ScheduledTasks.WEBHOOK_ROUTE_PREFIX.length)}`,
+                      },
+                    }),
+              })),
+            })),
+          };
+        }, Effect.mapError(toWorkflowRequestError)),
+        [WS_METHODS.workflowsSetPaused]: (input) =>
+          workflows
+            .setPaused(input.workflow, input.paused)
+            .pipe(Effect.mapError(toWorkflowRequestError)),
+        [WS_METHODS.workflowsStats]: (input) =>
+          workflows.stats(input.since).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsGetDefinition]: (_input) => workflowDefinitions.read,
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),

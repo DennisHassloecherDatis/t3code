@@ -70,7 +70,9 @@ import {
   WorkflowForge,
 } from "./WorkflowForge.ts";
 import {
+  type Automation,
   hookId as hookIdOf,
+  PAUSED_PREFIX,
   WorkflowHookBusyError,
   WorkflowInputError,
   WorkflowNotRegisteredError,
@@ -414,11 +416,25 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ),
     ),
   );
+  /** The workflows whose triggers are paused, each with when it was paused. */
+  const pausedWorkflows = Effect.map(
+    keyValues.list(PAUSED_PREFIX),
+    (rows) =>
+      new Map(
+        rows.map((row) => [
+          row.key.slice(PAUSED_PREFIX.length),
+          String(WorkflowStore.jsonValue(row.valueJson)),
+        ]),
+      ),
+  );
   const unrepresentableSchedules = new Set<string>();
   /** Start what each schedule is due for, once, however long ago that was. */
   const fireSchedules = Effect.gen(function* () {
     const now = yield* localNow;
+    const paused = yield* pausedWorkflows;
     for (const definition of latestDefinitions) {
+      // Going on again sets its schedules from that moment, so nothing due meanwhile starts.
+      if (paused.has(definition.name)) continue;
       for (const trigger of definition.triggers) {
         if (trigger.kind !== "schedule") continue;
         const id = stateId(definition, trigger);
@@ -506,7 +522,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
    */
   const fireOpened = Effect.gen(function* () {
     const now = yield* DateTime.now;
+    const paused = yield* pausedWorkflows;
     for (const definition of latestDefinitions) {
+      // Going on again marks the time anew, so what opened meanwhile starts nothing.
+      if (paused.has(definition.name)) continue;
       for (const trigger of definition.triggers) {
         if (trigger.kind !== "issues" && trigger.kind !== "pullRequests") continue;
         const id = stateId(definition, trigger);
@@ -668,7 +687,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           Effect.provideService(Digest.Digest, digest),
           Effect.orElseSucceed(() => false),
         ));
-      if (!known) return Option.none();
+      // A paused workflow's hook answers as one that is not there.
+      if (!known || (yield* pausedWorkflows).has(hook.workflow)) return Option.none();
       const authored = yield* Effect.try({
         try: () => hook.trigger.key?.(delivery.request),
         catch: (error) =>
@@ -1507,6 +1527,81 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }, Effect.scoped),
     questions,
     counts,
+    automations: Effect.gen(function* () {
+      const paused = yield* pausedWorkflows;
+      const automations: Array<Automation> = [];
+      for (const definition of latestDefinitions) {
+        if (definition.triggers.length === 0) continue;
+        const triggers: Array<Automation["triggers"][number]> = [];
+        for (const trigger of definition.triggers) {
+          const text = triggerText(trigger);
+          if (trigger.kind === "webhook") {
+            const hook = hooks.find(
+              (candidate) =>
+                candidate.workflow === definition.name && candidate.name === trigger.name,
+            );
+            triggers.push({
+              kind: "webhook",
+              text,
+              nextAt: null,
+              ...(hook === undefined ? {} : { path: hook.path }),
+            });
+            continue;
+          }
+          triggers.push({
+            kind: trigger.kind,
+            text,
+            // An issues or pull requests trigger keeps when it last looked there, not a next time.
+            nextAt:
+              trigger.kind === "schedule"
+                ? ((yield* store.triggerNext(stateId(definition, trigger))) ?? null)
+                : null,
+          });
+        }
+        automations.push({
+          workflow: definition.name,
+          triggers,
+          pausedAt: paused.get(definition.name) ?? null,
+        });
+      }
+      return automations;
+    }),
+    setPaused: Effect.fn("Workflows.setPaused")(function* (workflow, pause) {
+      const found = latest(workflow);
+      if (found === undefined) return yield* new WorkflowNotRegisteredError({ workflow });
+      const key = `${PAUSED_PREFIX}${workflow}`;
+      const paused = (yield* keyValues.get(key)) !== undefined;
+      if (pause) {
+        if (!paused) {
+          yield* keyValues.set(
+            key,
+            WorkflowStore.jsonText(DateTime.formatIso(yield* DateTime.now)),
+          );
+        }
+        return;
+      }
+      if (!paused) return;
+      // What fell due or opened while paused is let go: each trigger starts over from now.
+      const [definition] = found;
+      const now = yield* localNow;
+      for (const trigger of definition.triggers) {
+        if (trigger.kind === "webhook") continue;
+        const id = stateId(definition, trigger);
+        if (trigger.kind !== "schedule") {
+          yield* store.triggerSet(id, DateTime.formatIso(now));
+          continue;
+        }
+        const next = nextScheduledRunAt(trigger.schedule, now);
+        const nextAt = next === null ? null : DateTime.toDateUtc(next);
+        if (nextAt !== null && !Number.isNaN(nextAt.getTime())) {
+          yield* store.triggerSet(id, nextAt.toISOString());
+        }
+      }
+      yield* keyValues.delete(key);
+    }),
+    stats: Effect.fn("Workflows.stats")(function* (since) {
+      return yield* store.stats(since);
+    }),
     stored: Effect.fn("Workflows.stored")(function* (prefix) {
       return (yield* keyValues.list(prefix)).map((row) => ({
         key: row.key,

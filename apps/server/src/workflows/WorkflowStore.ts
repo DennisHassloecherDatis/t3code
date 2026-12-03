@@ -7,6 +7,7 @@ import {
   type WorkflowRunReference,
   WorkflowRunStatus,
   type WorkflowRunSubject,
+  type WorkflowStats,
   WorkflowStep,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
@@ -23,6 +24,22 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
+
+const elapsedMs = (from: string, to: string) =>
+  Math.max(
+    0,
+    DateTime.toEpochMillis(DateTime.makeUnsafe(to)) -
+      DateTime.toEpochMillis(DateTime.makeUnsafe(from)),
+  );
+
+/** The value at `rank` (0 to 1) of `values`, nearest rank; null for none. */
+export const percentile = (values: ReadonlyArray<number>, rank: number): number | null => {
+  if (values.length === 0) return null;
+  const sorted = values.toSorted((left, right) => left - right);
+  return (
+    sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(rank * sorted.length) - 1))] ?? null
+  );
+};
 
 /** Where a signal goes: one wait of one run, or whichever run of a workflow waits on a channel. */
 export type SignalAddress =
@@ -394,6 +411,8 @@ export class WorkflowStore extends Context.Service<
       ReadonlyMap<string, { readonly threadId: string; readonly environmentId: string | null }>
     >;
     readonly counts: Effect.Effect<WorkflowCounts>;
+    /** How the runs started at or after `since` went. Skipped runs are left out. */
+    readonly stats: (since: string) => Effect.Effect<WorkflowStats>;
     /** Keep what a step produced for a person to read. A large value is kept as its start. */
     readonly stepResult: (
       runId: string,
@@ -1429,6 +1448,69 @@ export const make = Effect.gen(function* () {
         total: Number(rows[0]?.total ?? 0),
       })),
     ),
+    stats: Effect.fn("WorkflowStore.stats")(function* (since) {
+      const runs = yield* sql<{
+        workflow: string;
+        status: string;
+        started_at: string;
+        ended_at: string | null;
+        pull_requests: number;
+        merged: number;
+      }>`
+        SELECT r.workflow, r.status, r.started_at, r.ended_at,
+          (SELECT COUNT(*) FROM workflow_run_references p
+            WHERE p.run_id = r.run_id AND p.kind = ${WorkflowReferenceKind.pullRequest}) AS pull_requests,
+          (SELECT COUNT(*) FROM workflow_run_references p
+            WHERE p.run_id = r.run_id AND p.kind = ${WorkflowReferenceKind.pullRequest}
+              AND p.state = 'merged') AS merged
+        FROM workflow_runs r
+        WHERE r.started_at >= ${since} AND r.status != 'skipped'
+      `;
+      const asks = yield* sql<{ started_at: string; ended_at: string }>`
+        SELECT started_at, ended_at FROM workflow_steps
+        WHERE kind = 'ask' AND ended_at IS NOT NULL AND started_at >= ${since}
+      `;
+      const open = yield* sql<{ open: number; oldest: string | null }>`
+        SELECT COUNT(*) AS open, MIN(opened_at) AS oldest FROM workflow_waits
+        WHERE request_json IS NOT NULL AND signalled_at IS NULL
+      `;
+      const byWorkflow = new Map<string, Array<(typeof runs)[number]>>();
+      for (const run of runs) {
+        byWorkflow.set(run.workflow, [...(byWorkflow.get(run.workflow) ?? []), run]);
+      }
+      return {
+        since,
+        workflows: [...byWorkflow]
+          .toSorted(([left], [right]) => left.localeCompare(right))
+          .map(([workflow, rows]) => {
+            const took = rows.flatMap((row) =>
+              row.ended_at === null ? [] : [elapsedMs(row.started_at, row.ended_at)],
+            );
+            const count = (status: string) => rows.filter((row) => row.status === status).length;
+            return {
+              workflow,
+              runs: rows.length,
+              active: rows.filter((row) => row.ended_at === null).length,
+              completed: count("completed"),
+              stopped: count("stopped"),
+              cancelled: count("cancelled"),
+              durationMedianMs: percentile(took, 0.5),
+              durationP90Ms: percentile(took, 0.9),
+              pullRequests: rows.filter((row) => Number(row.pull_requests) > 0).length,
+              merged: rows.filter((row) => Number(row.merged) > 0).length,
+            };
+          }),
+        questions: {
+          open: Number(open[0]?.open ?? 0),
+          oldestOpenAt: open[0]?.oldest ?? null,
+          answered: asks.length,
+          waitMedianMs: percentile(
+            asks.map((ask) => elapsedMs(ask.started_at, ask.ended_at)),
+            0.5,
+          ),
+        },
+      };
+    }, Effect.orDie),
     stepResult: Effect.fn("WorkflowStore.stepResult")(function* (runId, name, value, said) {
       const full = jsonText(value);
       const kept = full.length <= STEP_RESULT_KEPT ? full : jsonText(stepResultCut(full));

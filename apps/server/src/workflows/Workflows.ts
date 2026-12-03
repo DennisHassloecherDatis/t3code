@@ -1,6 +1,8 @@
 import {
+  type WorkflowAutomationTrigger,
   type WorkflowCounts,
   type WorkflowHook,
+  type WorkflowStats,
   WorkflowQuestion,
   type WorkflowRunReference,
   type WorkflowRunsAboutInput,
@@ -68,6 +70,21 @@ export class WorkflowHookBusyError extends Schema.TaggedError<WorkflowHookBusyEr
 }
 
 export { WorkflowQuestion };
+
+/** Kept in the workflow store, so a pause outlives a reload and a restart. */
+export const PAUSED_PREFIX = "t3/paused/";
+
+export interface Automation {
+  readonly workflow: string;
+  readonly triggers: ReadonlyArray<{
+    readonly kind: WorkflowAutomationTrigger["kind"];
+    readonly text: string;
+    readonly nextAt: string | null;
+    /** A webhook's path, which holds its secret. */
+    readonly path?: string;
+  }>;
+  readonly pausedAt: string | null;
+}
 
 export type WorkflowError =
   | WorkflowNotRegisteredError
@@ -180,6 +197,15 @@ export class Workflows extends Context.Service<
     >;
     /** The hook URLs of the registered workflows. */
     readonly hooks: Effect.Effect<ReadonlyArray<WorkflowHook>, WorkflowInputError>;
+    /** Each registered workflow that starts by itself: its triggers, and whether they are paused. */
+    readonly automations: Effect.Effect<ReadonlyArray<Automation>, WorkflowInputError>;
+    /**
+     * Pause or go on with a workflow's triggers. A paused one starts nothing by itself, and what
+     * fell due meanwhile is not made up: its schedules and looks go on from when it goes on.
+     */
+    readonly setPaused: (workflow: string, paused: boolean) => Effect.Effect<void, WorkflowError>;
+    /** How the runs started at or after `since` went, per workflow, and the questions they asked. */
+    readonly stats: (since: string) => Effect.Effect<WorkflowStats, WorkflowInputError>;
     /**
      * Start the run a request to a hook asks for. Nothing, for a hook or token that is not known.
      * `deliveryId` names the delivery when its carrier vouches for one, so its retry is one run.
@@ -244,6 +270,15 @@ export const disabled = Workflows.of({
   questions: Effect.succeed([]),
   unfinished: Effect.succeed([]),
   hooks: Effect.succeed([]),
+  automations: Effect.succeed([]),
+  setPaused: refuse,
+  stats: Effect.fn("Workflows.stats")(function* (since) {
+    return yield* Effect.succeed<WorkflowStats>({
+      since,
+      workflows: [],
+      questions: { open: 0, oldestOpenAt: null, answered: 0, waitMedianMs: null },
+    });
+  }),
   deliver: Effect.fn("Workflows.deliver")(function* () {
     return yield* Effect.succeed(Option.none<{ readonly runId: string }>());
   }),
@@ -295,6 +330,9 @@ export const off = Workflows.of({
   about: refuseOff,
   questions: refuseOff(),
   hooks: refuseOff(),
+  automations: refuseOff(),
+  setPaused: refuseOff,
+  stats: refuseOff,
   stored: refuseOff,
   storeSet: refuseOff,
   storeDelete: refuseOff,

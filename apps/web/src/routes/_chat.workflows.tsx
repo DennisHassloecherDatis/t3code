@@ -15,7 +15,10 @@ export const Route = createFileRoute("/_chat/workflows")({
     // Always set so a number or blank in the URL cannot fall through from the unvalidated search.
     env: sliceParam(raw.env),
     run: sliceParam(raw.run),
-    ...(raw.view === "board" ? { view: "board" as const } : {}),
+    view:
+      raw.view === "board" || raw.view === "automations" || raw.view === "dashboard"
+        ? raw.view
+        : undefined,
     ...readWorkflowPane(raw.pane, raw.tab),
     ...(raw.definitions === true || raw.definitions === "true" ? { definitions: true } : {}),
     // Kept whole: a cut name would open, and save over, a different file.

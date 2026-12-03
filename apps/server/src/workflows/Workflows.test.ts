@@ -4607,3 +4607,130 @@ it.effect(
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("a paused workflow starts nothing by itself, and going on lets what fell due go", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-01-01T00:00:00Z"));
+    const { boot } = yield* harness();
+    const definitions = [
+      workflow(
+        "ticker",
+        { version: 1, payload: Tick, triggers: [every("1 minute")] },
+        () => Effect.void,
+      ),
+      workflow("manual", { version: 1, payload: Schema.Unknown }, () => Effect.void),
+    ];
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        yield* workflows.setPaused("ticker", true);
+        const [automation, ...others] = yield* workflows.automations;
+        assert.deepStrictEqual(others, []);
+        assert.equal(automation?.workflow, "ticker");
+        assert.equal(automation?.pausedAt, "2026-01-01T00:00:00.000Z");
+        assert.deepStrictEqual(
+          automation?.triggers.map(({ kind, text, nextAt }) => ({ kind, text, nextAt })),
+          [{ kind: "schedule", text: "every 1m", nextAt: "2026-01-01T00:01:00.000Z" }],
+        );
+        yield* TestClock.adjust("5 minutes");
+        yield* workflows.sweep;
+        assert.deepStrictEqual(yield* workflows.list(), []);
+        const unknown = yield* workflows.setPaused("nope", true).pipe(Effect.flip);
+        assert.equal(unknown._tag, "WorkflowNotRegisteredError");
+      }),
+      definitions,
+    );
+    // The pause outlives a restart.
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        assert.isNotNull((yield* workflows.automations)[0]?.pausedAt);
+        yield* workflows.setPaused("ticker", false);
+        yield* workflows.sweep;
+        assert.deepStrictEqual(yield* workflows.list(), []);
+        assert.equal((yield* workflows.automations)[0]?.pausedAt, null);
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.sweep;
+        assert.deepStrictEqual(
+          (yield* workflows.list()).map((run) => run.workflow),
+          ["ticker"],
+        );
+      }),
+      definitions,
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a paused workflow's hook answers as one that is not there", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const [hook] = yield* workflows.hooks;
+        const [hookId, token] = hook!.path.split("/").slice(-2).map(decodeURIComponent);
+        const deliver = workflows.deliver({
+          hookId: hookId!,
+          token: token!,
+          request: { method: "POST", headers: { "x-delivery": "d1" }, query: "", body: "hi" },
+        });
+        const inbound = (yield* workflows.automations).find(
+          (automation) => automation.workflow === hook!.workflow,
+        );
+        assert.deepStrictEqual(
+          inbound?.triggers.find((trigger) => trigger.kind === "webhook")?.path,
+          hook!.path,
+        );
+        yield* workflows.setPaused(hook!.workflow, true);
+        assert.isTrue(Option.isNone(yield* deliver));
+        yield* workflows.setPaused(hook!.workflow, false);
+        assert.isTrue(Option.isSome(yield* deliver));
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("stats count how each workflow's runs went and how long they took", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-01-01T00:00:00Z"));
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const empty = yield* workflows.stats("2026-01-01T00:00:00.000Z");
+        assert.deepStrictEqual(empty.workflows, []);
+        for (const key of ["a", "b"]) {
+          const { runId } = yield* workflows.start("quick", {}, { idempotencyKey: key });
+          yield* workflows.waitFor(runId, status("completed"));
+        }
+        const stats = yield* workflows.stats("2026-01-01T00:00:00.000Z");
+        assert.deepStrictEqual(
+          stats.workflows.map(({ workflow, runs, completed, active, pullRequests }) => ({
+            workflow,
+            runs,
+            completed,
+            active,
+            pullRequests,
+          })),
+          [{ workflow: "quick", runs: 2, completed: 2, active: 0, pullRequests: 0 }],
+        );
+        assert.equal(stats.workflows[0]?.durationMedianMs, 0);
+        assert.deepStrictEqual(stats.questions, {
+          open: 0,
+          oldestOpenAt: null,
+          answered: 0,
+          waitMedianMs: null,
+        });
+        assert.deepStrictEqual((yield* workflows.stats("2026-01-02T00:00:00.000Z")).workflows, []);
+      }),
+      [workflow("quick", { version: 1, payload: Schema.Unknown }, () => Effect.void)],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it("percentile reads the nearest rank", () => {
+  assert.equal(WorkflowStore.percentile([], 0.5), null);
+  assert.equal(WorkflowStore.percentile([30, 10, 20], 0.5), 20);
+  assert.equal(WorkflowStore.percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.9), 9);
+});

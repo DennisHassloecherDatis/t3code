@@ -1212,10 +1212,10 @@ it.effect("the starter factory is added where missing, loads, and never overwrit
       const added = yield* definitions.addFactoryStarter;
       assert.deepEqual(added, { changed: true, problems: [] });
       const files = yield* definitions.read;
-      assert.sameMembers(files.files.find((file) => file.name === "factory.ts")?.workflows ?? [], [
-        "ship@1",
-        "review-and-revise@1",
-      ]);
+      assert.sameMembers(
+        [...(files.files.find((file) => file.name === "factory.ts")?.workflows ?? [])],
+        ["ship@1", "review-and-revise@1"],
+      );
 
       const edited = "You implement features, in small commits.\n";
       yield* fileSystem.writeFileString(at("factory/agents/implementer.md"), edited);
